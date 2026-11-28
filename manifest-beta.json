@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Serph91P/m3u-editor-for-emby/main/Emby.M3uEditor.Plugin/thumb.png",
     "versions": [
       {
+        "version": "1.7.2.4",
+        "changelog": "## [1.7.2-beta.4](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.3...v1.7.2-beta.4) (2026-11-28)\n\n### Bug Fixes\n\n* **livetv:** honor explicit stops across native play session replacements ([8b9b6da](https://github.com/Serph91P/m3u-editor-for-emby/commit/8b9b6daf3b384b2bd492aaa4f215573e9a77a6d9))\n* **livetv:** [secure] the original consumer on a delayed channel-switch stop ([222465b](https://github.com/Serph91P/m3u-editor-for-emby/commit/222465bdcba73153fd2524a4cbd02fc0520c998c))",
+        "targetAbi": "4.8.0.0",
+        "sourceUrl": "https://github.com/Serph91P/m3u-editor-for-emby/releases/download/v1.7.2-beta.4/Emby.M3uEditor.Plugin.dll",
+        "checksum": "5cf6960d796b9f24822cd216a74fd466",
+        "timestamp": "2026-11-28T17:50:51Z"
+      },
+      {
         "version": "1.7.2.3",
         "changelog": "## [1.7.2-beta.3](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.2...v1.7.2-beta.3) (2026-11-28)\n\n### Bug Fixes\n\n* **ci:** retire expired braces audit exception ([dccad60](https://github.com/Serph91P/m3u-editor-for-emby/commit/dccad602b43cff6e184b9d2570b785b3190d9f30)), closes [#168](https://github.com/Serph91P/m3u-editor-for-emby/issues/168)",
         "targetAbi": "4.8.0.0",
