@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Serph91P/m3u-editor-for-emby/main/Emby.M3uEditor.Plugin/thumb.png",
     "versions": [
       {
+        "version": "1.7.2.3",
+        "changelog": "## [1.7.2-beta.3](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.2...v1.7.2-beta.3) (2026-11-28)\n\n### Bug Fixes\n\n* **ci:** retire expired braces audit exception ([dccad60](https://github.com/Serph91P/m3u-editor-for-emby/commit/dccad602b43cff6e184b9d2570b785b3190d9f30)), closes [#168](https://github.com/Serph91P/m3u-editor-for-emby/issues/168)",
+        "targetAbi": "4.8.0.0",
+        "sourceUrl": "https://github.com/Serph91P/m3u-editor-for-emby/releases/download/v1.7.2-beta.3/Emby.M3uEditor.Plugin.dll",
+        "checksum": "2a932b4bce0da75d3a7560a85960cb73",
+        "timestamp": "2026-11-28T17:47:55Z"
+      },
+      {
         "version": "1.7.2.2",
         "changelog": "## [1.7.2-beta.2](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.1...v1.7.2-beta.2) (2026-11-15)\n\n### Bug Fixes\n\n* **livetv:** [secure] native DVR anonymous tuner consumers ([#164](https://github.com/Serph91P/m3u-editor-for-emby/issues/164)) ([ddaf5eb](https://github.com/Serph91P/m3u-editor-for-emby/commit/ddaf5eb5cc78e0daee54d37c2cd6896d6bb8e4a9))",
         "targetAbi": "4.8.0.0",
