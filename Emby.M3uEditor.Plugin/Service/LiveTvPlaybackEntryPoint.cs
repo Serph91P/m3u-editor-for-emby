@@ -58,12 +58,23 @@ namespace Emby.M3uEditor.Plugin.Service
         {
             try
             {
-                // Unknown/late stops have no native play session and cannot acquire ownership.
-                if (args?.PlaySession == null || args.PlaySession.Id != args.PlaySessionId) return;
+                if (args == null || (args.PlaySession != null && args.PlaySession.Id != args.PlaySessionId)) return;
                 var stream = FindStream(args);
-                // Native events are queued; a stop may arrive before its start callback.
-                stream?.BindPlaybackSession(args.Session, args.PlaySessionId, _sessions.Sessions, args.PlaySession);
-                var consumerId = stream?.TakeRenegotiatedConsumer(args.Session, args.PlaySessionId);
+                if (stream == null) return;
+                string switchedSourceId = null;
+                if (args.PlaySession != null)
+                {
+                    // Native events are queued; a stop may arrive before its start callback.
+                    stream.BindPlaybackSession(args.Session, args.PlaySessionId, _sessions.Sessions, args.PlaySession);
+                }
+                else
+                {
+                    // A missing native session cannot bind an owner. Only a different playing live source corroborates the switch.
+                    switchedSourceId = args.Session?.PlayState.MediaSourceId;
+                    if (string.IsNullOrEmpty(switchedSourceId) ||
+                        !(_sources.GetLiveStreamInfoByUniqueId(switchedSourceId) is M3uEditorLiveStream active) || ReferenceEquals(active, stream)) return;
+                }
+                var consumerId = stream.TakeRenegotiatedConsumer(args.Session, args.PlaySessionId, switchedSourceId);
                 if (consumerId != null)
                     await ((Task)_closeConsumer.Invoke(_sources, new object[] { stream.MediaSource.LiveStreamId, consumerId })).ConfigureAwait(false);
             }

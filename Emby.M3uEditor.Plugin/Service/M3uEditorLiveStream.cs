@@ -61,20 +61,30 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
-        internal string TakeRenegotiatedConsumer(SessionInfo session, string stoppedId)
+        internal string TakeRenegotiatedConsumer(SessionInfo session, string stoppedId, string switchedSourceId = null)
         {
             lock (_consumerLock)
             {
                 if (!ReferenceEquals(session, _playbackSession) || session == null ||
-                    string.IsNullOrEmpty(stoppedId) || stoppedId == _playbackConsumerId ||
-                    _consumers.Contains(stoppedId) || !_consumers.Contains(_playbackConsumerId) ||
+                    string.IsNullOrEmpty(stoppedId) || !_consumers.Contains(_playbackConsumerId) ||
                     session.GetPlaySessionInfo(_playbackConsumerId) != null ||
                     string.Equals(session.PlayState.MediaSourceId, MediaSource.Id, StringComparison.Ordinal) ||
                     _playbackSessionIds.Any(id => id != stoppedId &&
                         string.Equals(session.GetPlaySessionInfo(id)?.PlayState.MediaSourceId, MediaSource.Id, StringComparison.Ordinal)))
                     return null;
 
-                // PlaybackInfo replaced the play session without transferring the open's consumer.
+                if (switchedSourceId == null)
+                {
+                    // A normal stop already asked Emby to close its own named consumer.
+                    if (_consumers.Contains(stoppedId)) return null;
+                }
+                else if (stoppedId != _playbackConsumerId || !_playbackSessionIds.Contains(stoppedId) ||
+                    _consumers.Count != 1 || _consumerCount != 1 ||
+                    !string.Equals(session.PlayState.MediaSourceId, switchedSourceId, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
                 var consumerId = _playbackConsumerId;
                 _playbackReleased = true;
                 _playbackSession = null;

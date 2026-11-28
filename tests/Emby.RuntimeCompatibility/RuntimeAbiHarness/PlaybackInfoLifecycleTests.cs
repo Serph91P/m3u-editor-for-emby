@@ -11,6 +11,60 @@ namespace Emby.RuntimeCompatibility
 {
     internal sealed partial class RegistryLifecycleTests
     {
+        private void ChannelSwitchAfterReplacement(ServerAssemblyLoadContext context, Assembly plugin)
+        {
+            var fixture = new NativePlaybackFixture(context, _manager);
+            var adapterType = plugin.GetType("Emby.M3uEditor.Plugin.Service.LiveTvPlaybackEntryPoint", true);
+            using var adapter = (IDisposable)Activator.CreateInstance(adapterType, fixture.SessionManager, _manager, null);
+            adapterType.GetMethod("Run").Invoke(adapter, null);
+            var peer = Open(42, "Recording_peer");
+            for (var i = 0; i < 6; i++)
+            {
+                var oldOwner = "synthetic-channel-a-" + i;
+                var old = Open(42, oldOwner);
+                var next = Open(43, "synthetic-channel-b-" + i);
+                var oldSource = (string)_liveType.GetProperty("UniqueId").GetValue(old.Stream);
+                var nextSource = (string)_liveType.GetProperty("UniqueId").GetValue(next.Stream);
+                fixture.StartAndWait(oldOwner, old.Key, oldSource);
+                var replacement = (string)NativePlaybackFixture.Get(fixture.PlaybackInfo(oldOwner, next.Key, nextSource), "PlaySessionId");
+                Require(fixture.Session.GetType().GetMethod("GetPlaySessionInfo").Invoke(fixture.Session, new object[] { oldOwner }) == null,
+                    "Channel switch must remove the old play session through native PlaybackInfo");
+                fixture.StartAndWait(replacement, next.Key, nextSource);
+                Alive(old, 1); // Start of a different stream is not proof that the old one should be closed.
+                AssertNativeCapacity(context, plugin, true);
+                fixture.StopAndWait("synthetic-unknown", old.Key, oldSource);
+                var foreign = new NativePlaybackFixture(context, _manager);
+                foreign.StartAndWait("synthetic-foreign", next.Key, nextSource);
+                foreign.StopAndWait(oldOwner, old.Key, oldSource);
+                Alive(old, 1);
+                if (i == 0) VerifyActiveAlias(fixture, old, oldOwner, oldSource, next, replacement, nextSource);
+                fixture.StopAndWait(oldOwner, old.Key, oldSource);
+                Alive(next, 1);
+                Require(WaitForClose(old), "Channel switch: native stop for a replaced play session left its named tuner consumer registered");
+                Closed(old);
+                fixture.StopAndWait(oldOwner, old.Key, oldSource);
+                Alive(peer, 1);
+                AssertNativeCapacity(context, plugin, false);
+                fixture.StopAndWait(replacement, next.Key, nextSource);
+                Require(WaitForClose(next), "Channel switch: final stop did not release the new stream");
+                Closed(next);
+            }
+            Stop(peer, "Recording_peer");
+            Console.WriteLine("Channel switch: six cycles with late old stop after new start and preserved DVR peer.");
+        }
+
+        private void VerifyActiveAlias(NativePlaybackFixture fixture, OpenedStream old, string oldOwner, string sourceId,
+            OpenedStream next, string nextId, string nextSource)
+        {
+            var alias = (string)NativePlaybackFixture.Get(fixture.PlaybackInfo(null, old.Key, sourceId), "PlaySessionId");
+            fixture.StartAndWait(alias, old.Key, sourceId);
+            fixture.StartAndWait(nextId, next.Key, nextSource);
+            fixture.StopAndWait(oldOwner, old.Key, sourceId);
+            Alive(old, 1);
+            fixture.StopAndWait(alias, old.Key, sourceId);
+            Require(WaitForClose(old), "Only the last started alias can release the old stream");
+        }
+
         private void UnexpectedStopFault(ServerAssemblyLoadContext context, Assembly plugin)
         {
             var fixture = new NativePlaybackFixture(context, _manager);
@@ -206,7 +260,7 @@ namespace Emby.RuntimeCompatibility
         public object Session { get; }
         public object SessionManager { get; }
 
-        public NativePlaybackFixture(ServerAssemblyLoadContext context, object mediaSourceManager)
+        public NativePlaybackFixture(ServerAssemblyLoadContext context, object mediaSourceManager, object item = null, object staticSource = null)
         {
             _controller = context.LoadFromAssemblyPath(Path.Combine(context.RuntimeDirectory, "MediaBrowser.Controller.dll"));
             _model = context.LoadFromAssemblyPath(Path.Combine(context.RuntimeDirectory, "MediaBrowser.Model.dll"));
@@ -223,7 +277,7 @@ namespace Emby.RuntimeCompatibility
             connectionsField.SetValue(SessionManager, connections);
             var library = Proxy(_controller.GetType("MediaBrowser.Controller.Library.ILibraryManager", true), (m, a) =>
             {
-                if (m.Name == "GetItemById") return Activator.CreateInstance(_controller.GetType("MediaBrowser.Controller.Entities.Video", true));
+                if (m.Name == "GetItemById") return item ?? Activator.CreateInstance(_controller.GetType("MediaBrowser.Controller.Entities.Video", true));
                 return Default(m.ReturnType);
             });
             Set(SessionManager, "_libraryManager", library);
@@ -262,7 +316,14 @@ namespace Emby.RuntimeCompatibility
             var serializer = Activator.CreateInstance(server.GetType("Emby.Common.Implementations.Serialization.JsonSerializer", true), null, _logger);
             var sessionContextType = _encoding.GetType("Emby.Server.MediaEncoding.Api.MediaInfoService", true).GetConstructors().Single().GetParameters()[5].ParameterType;
             var sessionContext = Proxy(sessionContextType, (m, a) => m.Name == "GetSession" ? Session : Default(m.ReturnType));
-            _service = Activator.CreateInstance(_encoding.GetType("Emby.Server.MediaEncoding.Api.MediaInfoService", true), mediaSourceManager, serializer, logManager, host, null, sessionContext, SessionManager, null);
+            var playbackSources = staticSource == null ? mediaSourceManager : Proxy(_controller.GetType("MediaBrowser.Controller.Library.IMediaSourceManager", true), (m, a) =>
+            {
+                if (m.Name != "GetPlayackMediaSources") throw new InvalidOperationException("Unexpected static playback operation: " + m.Name);
+                var list = (System.Collections.IList)Activator.CreateInstance(m.ReturnType.GetGenericArguments()[0]);
+                list.Add(staticSource);
+                return typeof(Task).GetMethod("FromResult").MakeGenericMethod(list.GetType()).Invoke(null, new object[] { list });
+            });
+            _service = Activator.CreateInstance(_encoding.GetType("Emby.Server.MediaEncoding.Api.MediaInfoService", true), playbackSources, serializer, logManager, host, null, sessionContext, SessionManager, null);
             Set(_service, "Logger", _logger);
             Set(_service, "LibraryManager", library);
             Set(_service, "UserManager", users);
@@ -283,7 +344,7 @@ namespace Emby.RuntimeCompatibility
             SessionManager.GetType().GetMethod("RegisterPlaySession").Invoke(SessionManager, new[] { info, Session });
         }
 
-        public object PlaybackInfo(string current, string liveId, string sourceId)
+        public object PlaybackInfo(string current, string liveId, string sourceId, long? startTicks = null)
         {
             var request = Activator.CreateInstance(_encoding.GetType("Emby.Server.MediaEncoding.Api.GetPostedPlaybackInfo", true));
             Set(request, "Id", "0");
@@ -291,6 +352,11 @@ namespace Emby.RuntimeCompatibility
             Set(request, "CurrentPlaySessionId", current);
             Set(request, "LiveStreamId", liveId);
             Set(request, "MediaSourceId", sourceId);
+            if (startTicks.HasValue)
+            {
+                Set(request, "StartTimeTicks", startTicks);
+                Set(request, "AutoOpenLiveStream", true);
+            }
             var task = (Task)_service.GetType().GetMethod("Post", new[] { request.GetType() }).Invoke(_service, new[] { request });
             task.GetAwaiter().GetResult();
             return Get(task, "Result");

@@ -95,6 +95,14 @@ and checked against their own native `PlaySessionInfo.PlayState`. The last-sessi
 Native replacement/removal prunes obsolete observed IDs; no timer or extra consumer
 registration is introduced.
 
+A cross-source replacement also removes the previous native play session without
+closing its stream. A delayed stop can still report the previous source and
+play-session IDs, but the native closer receives a null consumer when that session
+is no longer present. The fallback can release only the already-bound, sole
+original consumer, with that exact prior play-session ID and a different live
+source now playing in the same session. No cleanup is triggered by a start alone,
+by a stop before another live source becomes visible, or by an unknown stop.
+
 Negotiation before the first start callback (or a stop delivered before its queued
 start) can bind only a single nonempty abandoned registration: it must have no
 native original session or other current session using that selected source.
@@ -143,6 +151,15 @@ R1's stream and the full tuner limit occupied even though the last-session
 projection is empty. Only R1's own final stop releases the registry entry/tuner
 slot; both independent peers survive. Callback observers wait for native delivery,
 not a fixed sleep.
+
+The cross-source test exercises six switch/stop cycles, including wrong-session
+and unknown stops, and keeps an independent DVR registration throughout. A
+separate concurrency test runs four competing requests through the native media
+source manager and BaseTunerHost with a synthetic provider. It verifies three
+distinct registered opens, one native conflict and immediate reuse after closing
+one owner. At full capacity Movie and Episode use native PlaybackInfo and
+start/stop with supplied finite media metadata, including retry and seek
+negotiation. This is not a decoder, complete HTTP replay or provider-quota test.
 
 The generic flow matrix covers a normal stop, one/three renegotiations after
 start, three before start, stop without an earlier start callback, and negotiation
