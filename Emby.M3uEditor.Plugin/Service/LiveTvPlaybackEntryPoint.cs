@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Plugins;
@@ -16,6 +18,9 @@ namespace Emby.M3uEditor.Plugin.Service
         private readonly IMediaSourceManager _sources;
         private readonly ILogger _logger;
         private readonly MethodInfo _closeConsumer;
+        // PlayState is only the last projection; an unstarted retry can still own this source.
+        private static readonly FieldInfo NativePlaySessions = typeof(SessionInfo).GetField("_playSessions", BindingFlags.Instance | BindingFlags.NonPublic);
+        private readonly ConditionalWeakTable<PlaySessionInfo, PlaybackStopEventArgs> _pendingStops = new ConditionalWeakTable<PlaySessionInfo, PlaybackStopEventArgs>();
         private bool _running;
 
         public LiveTvPlaybackEntryPoint(ISessionManager sessions, IMediaSourceManager sources, ILogManager logManager)
@@ -52,18 +57,37 @@ namespace Emby.M3uEditor.Plugin.Service
         private void OnPlaybackStart(object sender, PlaybackProgressEventArgs args)
         {
             FindStream(args)?.BindPlaybackSession(args.Session, args.PlaySessionId, _sessions.Sessions);
+            if (args?.PlaySession == null) return;
+            PlaybackStopEventArgs pending;
+            lock (_pendingStops)
+            {
+                if (!_pendingStops.TryGetValue(args.PlaySession, out pending)) return;
+                _pendingStops.Remove(args.PlaySession);
+            }
+            CloseStoppedConsumer(pending, args.PlaySession);
         }
 
-        private async void OnPlaybackStopped(object sender, PlaybackStopEventArgs args)
+        private void OnPlaybackStopped(object sender, PlaybackStopEventArgs args) => CloseStoppedConsumer(args);
+
+        private async void CloseStoppedConsumer(PlaybackStopEventArgs args, PlaySessionInfo replacement = null)
         {
             try
             {
-                // Unknown/late stops have no native play session and cannot acquire ownership.
-                if (args?.PlaySession == null || args.PlaySession.Id != args.PlaySessionId) return;
+                if (args == null || (args.PlaySession != null && args.PlaySession.Id != args.PlaySessionId)) return;
                 var stream = FindStream(args);
-                // Native events are queued; a stop may arrive before its start callback.
-                stream?.BindPlaybackSession(args.Session, args.PlaySessionId, _sessions.Sessions, args.PlaySession);
-                var consumerId = stream?.TakeRenegotiatedConsumer(args.Session, args.PlaySessionId);
+                if (stream == null) return;
+                string consumerId;
+                if (args.PlaySession != null)
+                {
+                    // Native events are queued; a stop may arrive before its start callback.
+                    stream.BindPlaybackSession(args.Session, args.PlaySessionId, _sessions.Sessions, args.PlaySession);
+                    consumerId = stream.TakeRenegotiatedConsumer(args.Session, args.PlaySessionId);
+                }
+                else
+                {
+                    lock (_pendingStops)
+                        consumerId = TakeReplacedConsumer(stream, args, replacement);
+                }
                 if (consumerId != null)
                     await ((Task)_closeConsumer.Invoke(_sources, new object[] { stream.MediaSource.LiveStreamId, consumerId })).ConfigureAwait(false);
             }
@@ -73,6 +97,35 @@ namespace Emby.M3uEditor.Plugin.Service
                 if (Diagnostics.IsEnabled)
                     _logger?.Warn("Live TV renegotiated playback cleanup failed.");
             }
+        }
+
+        private string TakeReplacedConsumer(M3uEditorLiveStream stream, PlaybackStopEventArgs stop, PlaySessionInfo replacement)
+        {
+            var session = stop.Session;
+            if (!stream.IsMissingSessionOwner(session, stop.PlaySessionId) ||
+                !(NativePlaySessions?.GetValue(session) is ConcurrentDictionary<string, PlaySessionInfo> playSessions)) return null;
+
+            var switchedSourceId = session.PlayState.MediaSourceId;
+            if (replacement != null && (!ReferenceEquals(session.GetPlaySessionInfo(replacement.Id), replacement) ||
+                replacement.PlayState.MediaSourceId != switchedSourceId)) return null;
+
+            var plays = playSessions.ToArray();
+            var hasActiveReplacement = false;
+            foreach (var play in plays)
+            {
+                var sourceId = play.Value.PlayState.MediaSourceId;
+                if (sourceId == stop.MediaSourceId) return null;
+                if (string.IsNullOrEmpty(sourceId))
+                {
+                    // The replacement's source is only visible after start. Wait for that exact native play.
+                    if (replacement == null && plays.Length == 1) _pendingStops.GetValue(play.Value, _ => stop);
+                    return null;
+                }
+                hasActiveReplacement |= sourceId == switchedSourceId;
+            }
+            if (!hasActiveReplacement ||
+                !(_sources.GetLiveStreamInfoByUniqueId(switchedSourceId) is M3uEditorLiveStream active) || ReferenceEquals(active, stream)) return null;
+            return stream.TakeRenegotiatedConsumer(session, stop.PlaySessionId, switchedSourceId);
         }
     }
 }

@@ -61,20 +61,39 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
-        internal string TakeRenegotiatedConsumer(SessionInfo session, string stoppedId)
+        internal bool IsMissingSessionOwner(SessionInfo session, string stoppedId)
+        {
+            lock (_consumerLock)
+                return session != null && ReferenceEquals(session, _playbackSession) &&
+                    !string.IsNullOrEmpty(stoppedId) && _playbackSessionIds.Contains(stoppedId) &&
+                    !string.IsNullOrEmpty(_playbackConsumerId) && !_playbackConsumerId.StartsWith("Recording_", StringComparison.Ordinal) &&
+                    _consumers.Count == 1 && _consumerCount == 1 && _consumers[0] == _playbackConsumerId &&
+                    session.GetPlaySessionInfo(stoppedId) == null;
+        }
+
+        internal string TakeRenegotiatedConsumer(SessionInfo session, string stoppedId, string switchedSourceId = null)
         {
             lock (_consumerLock)
             {
                 if (!ReferenceEquals(session, _playbackSession) || session == null ||
-                    string.IsNullOrEmpty(stoppedId) || stoppedId == _playbackConsumerId ||
-                    _consumers.Contains(stoppedId) || !_consumers.Contains(_playbackConsumerId) ||
+                    string.IsNullOrEmpty(stoppedId) || !_consumers.Contains(_playbackConsumerId) ||
                     session.GetPlaySessionInfo(_playbackConsumerId) != null ||
                     string.Equals(session.PlayState.MediaSourceId, MediaSource.Id, StringComparison.Ordinal) ||
                     _playbackSessionIds.Any(id => id != stoppedId &&
                         string.Equals(session.GetPlaySessionInfo(id)?.PlayState.MediaSourceId, MediaSource.Id, StringComparison.Ordinal)))
                     return null;
 
-                // PlaybackInfo replaced the play session without transferring the open's consumer.
+                if (switchedSourceId == null)
+                {
+                    // A normal stop already asked Emby to close its own named consumer.
+                    if (_consumers.Contains(stoppedId)) return null;
+                }
+                else if (!IsMissingSessionOwner(session, stoppedId) ||
+                    !string.Equals(session.PlayState.MediaSourceId, switchedSourceId, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
                 var consumerId = _playbackConsumerId;
                 _playbackReleased = true;
                 _playbackSession = null;
