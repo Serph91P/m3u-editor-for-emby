@@ -152,8 +152,15 @@ projection is empty. Only R1's own final stop releases the registry entry/tuner
 slot; both independent peers survive. Callback observers wait for native delivery,
 not a fixed sleep.
 
-The cross-source test exercises six switch/stop cycles, including wrong-session
-and unknown stops, and keeps an independent DVR registration throughout. A
+The cross-source test exercises six late-stop switch cycles and three variants:
+a late stop after three same-source retries, an early stop before the new start,
+and both together. Wrong-session and unknown stops do not close the old stream,
+and duplicate stops have no additional effect. Without an old stop, both the
+new start and its eventual stop leave the old consumer untouched. An early
+explicit stop is rechecked when its exact native replacement starts: the unstarted play has no source ID
+and could still be a same-source retry. Separate probes retain both a started
+and an unstarted same-source alias across an independent start. The switch
+tests keep an independent DVR registration throughout. A
 separate concurrency test runs four competing requests through the native media
 source manager and BaseTunerHost with a synthetic provider. It verifies three
 distinct registered opens, one native conflict and immediate reuse after closing
