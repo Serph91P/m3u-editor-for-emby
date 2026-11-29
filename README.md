@@ -71,7 +71,9 @@ The settings page includes a probe coverage check.
 - Managed publishing status, reconcile, rollback, and pagination
 - Sanitized plugin log download
 - Stable and beta update channels
-- In-place update installation and Emby restart prompt
+- In-place update installation and Emby restart prompt. The installer only
+  accepts this repository's GitHub release asset and verifies its published
+  SHA-256 digest before replacing the DLL.
 
 ## Installation
 
@@ -123,8 +125,11 @@ The DLL is written to
 5. Enter the connection details under **m3u-editor Connection**.
 6. Select **Test Connection**, confirm authentication succeeds, and save.
 
-Use HTTPS when available. Plain HTTP is accepted only for a confined private or
-internal m3u-editor origin; public HTTP origins are rejected.
+Use HTTPS when available. Both HTTP and HTTPS are accepted for the explicitly
+configured m3u-editor origin, including routed IP addresses and fully qualified
+hostnames. HTTP sends credentials and backend data without encryption, so use it
+only over a trusted network. URL user information, subpaths, queries, fragments
+and managed-backend redirects remain disallowed.
 
 ### Configure Live TV
 

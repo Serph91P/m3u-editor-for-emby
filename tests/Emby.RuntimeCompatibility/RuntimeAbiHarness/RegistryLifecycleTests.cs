@@ -58,6 +58,15 @@ namespace Emby.RuntimeCompatibility
             var tests = new RegistryLifecycleTests(context, plugin);
             try
             {
+                tests.ChannelSwitchAfterReplacement(context, plugin, cycles: 6);
+                tests.ChannelSwitchAfterReplacement(context, plugin, cycles: 1, retry: true);
+                tests.ChannelSwitchAfterReplacement(context, plugin, cycles: 1, earlyStop: true);
+                tests.ChannelSwitchAfterReplacement(context, plugin, cycles: 1, retry: true, earlyStop: true);
+                tests.ChannelSwitchAfterReplacement(context, plugin, cycles: 1, retry: true, omitStop: true);
+                tests.VerifyActiveAlias(context, plugin, startAlias: true);
+                tests.VerifyActiveAlias(context, plugin, startAlias: false);
+                tests.ConcurrentNativeOpens(context, plugin);
+                tests.DvrLifecycle(context, plugin);
                 tests.StopOrder(false);
                 tests.StopOrder(true);
                 tests.RestartAndLateStop();

@@ -25,11 +25,50 @@ The official server assemblies show this call path:
 - The native `Emby.LiveTV.TunerHosts.LiveStream` increments/decrements a count per
   callback, not an idempotent set. The plugin therefore preserves multiple
   registrations for the same ID, including null/empty, but releases only a
-  matching registration. IDs are not normalized or collapsed. A repeated removal
-  after all registrations for that ID are gone has no effect on another ID.
+  matching registration (except the native DVR alias described below). IDs are not
+  normalized or collapsed. A repeated removal after all registrations for that ID
+  are gone has no effect on another named ID.
 - `MediaSourceManager.CloseLiveStream` invokes `RemoveConsumer`, retains the
   registry entry while the count is positive, and removes/closes it on the last
   stop. Server disposal has a separate explicit close-all path.
+
+### DVR uses a different close identity (#164)
+
+The official 4.10.2.0 `EmbyTV.RecordStream` sets
+`LiveStreamRequest.ConsumerId = "Recording_" + activeRecordingInfo.Id`, leaves
+`PlaySessionId` null, then closes with that recording consumer ID after completion,
+cancellation or error. `MediaSourceManager.OpenLiveStreamInternal` uses only
+`request.PlaySessionId`, not `request.ConsumerId`. Consequently the plugin receives
+`AddConsumer(null)` and later `RemoveConsumer("Recording_<id>")`. Strict matching
+previously retained the anonymous registration and the native tuner slot.
+
+`RemoveConsumer` now honors a native, nonempty `Recording_` close against one null
+registration when there is no exact match. It never removes another named owner.
+A per-stream set remembers released recording IDs so a duplicate close cannot
+consume a second anonymous registration. Exact matches still take precedence and
+repeated opens still count separately. No recording/session polling, timeout,
+copy-completion cleanup, limit change, global close or new public API is involved.
+The native manager remains responsible for final registry removal and transport
+closure; a cancelled probe alone still cannot close a registered playback owner.
+
+`DvrLifecycleTests` executes the official 4.10.2.0
+`MediaSourceManager.OpenLiveStreamInternal`, `EmbyTV.GetChannelStreamWithDirectStreamProvider`,
+`DirectRecorder.Record` and `MediaSourceManager.CloseLiveStream`. Configuration,
+tuner discovery/provider routing and filesystem are synthetic peripheral seams;
+the request interpretation, consumer callbacks, recording copy, registry and close
+are real. The full `EmbyTV.RecordStream` timer/metadata scheduler is inspected, not
+executed. Twelve repeated cycles cover finite output/EOF, cancellation during the
+upstream request, and upstream I/O failure. Each reaches the real `TunerCount=3`
+limit, rejects a fourth open, then frees a slot and admits a new plugin stream at
+the unchanged limit. Same-channel playback and another recording registration
+remain registered and undisposed, and duplicate final closes are harmless.
+Existing copy tests separately exercise mid-read cancellation and probe reconnect.
+
+Before the fix, this test fails after the first native recorder completion with
+`DVR completion/cancellation/error retained native registry entry and tuner slot`.
+After the fix all twelve cycles pass. This is an offline native lifecycle
+reproduction, not a running authenticated DVR server, MPEG-TS decoder, scheduled
+timer, active peer decoder or physical-device acceptance test.
 
 ### PlaybackInfo replacement is not another open
 
@@ -55,6 +94,14 @@ and checked against their own native `PlaySessionInfo.PlayState`. The last-sessi
 `SessionInfo.PlayState` projection alone cannot prove that all replacements stopped.
 Native replacement/removal prunes obsolete observed IDs; no timer or extra consumer
 registration is introduced.
+
+A cross-source replacement also removes the previous native play session without
+closing its stream. A delayed stop can still report the previous source and
+play-session IDs, but the native closer receives a null consumer when that session
+is no longer present. The fallback can release only the already-bound, sole
+original consumer, with that exact prior play-session ID and a different live
+source now playing in the same session. No cleanup is triggered by a start alone,
+by a stop before another live source becomes visible, or by an unknown stop.
 
 Negotiation before the first start callback (or a stop delivered before its queued
 start) can bind only a single nonempty abandoned registration: it must have no
@@ -104,6 +151,22 @@ R1's stream and the full tuner limit occupied even though the last-session
 projection is empty. Only R1's own final stop releases the registry entry/tuner
 slot; both independent peers survive. Callback observers wait for native delivery,
 not a fixed sleep.
+
+The cross-source test exercises six late-stop switch cycles and three variants:
+a late stop after three same-source retries, an early stop before the new start,
+and both together. Wrong-session and unknown stops do not close the old stream,
+and duplicate stops have no additional effect. Without an old stop, both the
+new start and its eventual stop leave the old consumer untouched. An early
+explicit stop is rechecked when its exact native replacement starts: the unstarted play has no source ID
+and could still be a same-source retry. Separate probes retain both a started
+and an unstarted same-source alias across an independent start. The switch
+tests keep an independent DVR registration throughout. A
+separate concurrency test runs four competing requests through the native media
+source manager and BaseTunerHost with a synthetic provider. It verifies three
+distinct registered opens, one native conflict and immediate reuse after closing
+one owner. At full capacity Movie and Episode use native PlaybackInfo and
+start/stop with supplied finite media metadata, including retry and seek
+negotiation. This is not a decoder, complete HTTP replay or provider-quota test.
 
 The generic flow matrix covers a normal stop, one/three renegotiations after
 start, three before start, stop without an earlier start callback, and negotiation

@@ -25,6 +25,7 @@ namespace Emby.M3uEditor.Plugin.Service
         private bool _needsReconnect;
         private readonly object _consumerLock = new object();
         private readonly List<string> _consumers = new List<string>();
+        private readonly HashSet<string> _releasedRecordingConsumers = new HashSet<string>(StringComparer.Ordinal);
         private int _consumerCount;
         private SessionInfo _playbackSession;
         private string _playbackConsumerId;
@@ -60,20 +61,39 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
-        internal string TakeRenegotiatedConsumer(SessionInfo session, string stoppedId)
+        internal bool IsMissingSessionOwner(SessionInfo session, string stoppedId)
+        {
+            lock (_consumerLock)
+                return session != null && ReferenceEquals(session, _playbackSession) &&
+                    !string.IsNullOrEmpty(stoppedId) && _playbackSessionIds.Contains(stoppedId) &&
+                    !string.IsNullOrEmpty(_playbackConsumerId) && !_playbackConsumerId.StartsWith("Recording_", StringComparison.Ordinal) &&
+                    _consumers.Count == 1 && _consumerCount == 1 && _consumers[0] == _playbackConsumerId &&
+                    session.GetPlaySessionInfo(stoppedId) == null;
+        }
+
+        internal string TakeRenegotiatedConsumer(SessionInfo session, string stoppedId, string switchedSourceId = null)
         {
             lock (_consumerLock)
             {
                 if (!ReferenceEquals(session, _playbackSession) || session == null ||
-                    string.IsNullOrEmpty(stoppedId) || stoppedId == _playbackConsumerId ||
-                    _consumers.Contains(stoppedId) || !_consumers.Contains(_playbackConsumerId) ||
+                    string.IsNullOrEmpty(stoppedId) || !_consumers.Contains(_playbackConsumerId) ||
                     session.GetPlaySessionInfo(_playbackConsumerId) != null ||
                     string.Equals(session.PlayState.MediaSourceId, MediaSource.Id, StringComparison.Ordinal) ||
                     _playbackSessionIds.Any(id => id != stoppedId &&
                         string.Equals(session.GetPlaySessionInfo(id)?.PlayState.MediaSourceId, MediaSource.Id, StringComparison.Ordinal)))
                     return null;
 
-                // PlaybackInfo replaced the play session without transferring the open's consumer.
+                if (switchedSourceId == null)
+                {
+                    // A normal stop already asked Emby to close its own named consumer.
+                    if (_consumers.Contains(stoppedId)) return null;
+                }
+                else if (!IsMissingSessionOwner(session, stoppedId) ||
+                    !string.Equals(session.PlayState.MediaSourceId, switchedSourceId, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
                 var consumerId = _playbackConsumerId;
                 _playbackReleased = true;
                 _playbackSession = null;
@@ -115,8 +135,18 @@ namespace Emby.M3uEditor.Plugin.Service
         {
             lock (_consumerLock)
             {
-                if (_consumers.Remove(consumerId) && _consumerCount > 0)
-                    _consumerCount--;
+                var recording = consumerId != null && consumerId.Length > "Recording_".Length &&
+                    consumerId.StartsWith("Recording_", StringComparison.Ordinal);
+                var removed = _consumers.Remove(consumerId);
+                // Emby 4.10 DVR opens with null PlaySessionId but closes with Recording_<id>.
+                // Honor that native close once, without releasing any named playback/recording owner.
+                if (!removed && recording && !_releasedRecordingConsumers.Contains(consumerId))
+                    removed = _consumers.Remove(null);
+                if (removed)
+                {
+                    if (recording) _releasedRecordingConsumers.Add(consumerId);
+                    if (_consumerCount > 0) _consumerCount--;
+                }
             }
         }
 

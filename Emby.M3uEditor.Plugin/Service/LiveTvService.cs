@@ -1043,8 +1043,34 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
-        private static async Task<string> GetStringAsync(HttpClient client, string url, CancellationToken cancellationToken)
+        /// <summary>
+        /// Upper bound for buffered Live TV JSON responses (channel lists, categories, EPG).
+        /// Generous for very large playlists while preventing an endless or hostile
+        /// upstream body from exhausting Emby server memory.
+        /// </summary>
+        internal const long MaximumLiveTvJsonBytes = 128L * 1024 * 1024;
+
+        /// <summary>
+        /// Applies the Live TV JSON buffer limit to a fresh client. HttpClient enforces it
+        /// for declared and streamed bodies while ResponseContentRead buffering keeps the
+        /// caller token active.
+        /// </summary>
+        internal static void ApplyJsonResponseLimit(HttpClient client)
         {
+            try
+            {
+                if (client.MaxResponseContentBufferSize > MaximumLiveTvJsonBytes)
+                    client.MaxResponseContentBufferSize = MaximumLiveTvJsonBytes;
+            }
+            catch (InvalidOperationException)
+            {
+                // The client already sent a request; its existing limit stays in effect.
+            }
+        }
+
+        internal static async Task<string> GetStringAsync(HttpClient client, string url, CancellationToken cancellationToken)
+        {
+            ApplyJsonResponseLimit(client);
             using (var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
