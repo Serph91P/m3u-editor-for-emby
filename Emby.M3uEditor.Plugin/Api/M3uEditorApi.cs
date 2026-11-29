@@ -910,12 +910,11 @@ namespace Emby.M3uEditor.Plugin.Api
                 using (var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) })
                 {
                     httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("M3u-Editor-for-Emby/1.0");
-                    dllBytes = await httpClient.GetByteArrayAsync(checkResult.DownloadUrl).ConfigureAwait(false);
-                }
-                if (dllBytes.Length < 1024)
-                {
-                    result.Message = "Downloaded file is too small. Aborting.";
-                    return result;
+                    dllBytes = await UpdateInstaller.DownloadVerifiedAsync(
+                        httpClient,
+                        checkResult.DownloadUrl,
+                        checkResult.DownloadSha256,
+                        CancellationToken.None).ConfigureAwait(false);
                 }
 
                 var tempPath = currentDll + ".temp";
