@@ -602,6 +602,7 @@ namespace Emby.M3uEditor.Plugin.Service
         {
             using (var httpClient = Plugin.CreateHttpClient(30))
             {
+                LiveTvService.ApplyJsonResponseLimit(httpClient);
                 var url = string.Format(
                     CultureInfo.InvariantCulture,
                     "{0}/player_api.php?username={1}&password={2}&action=get_live_streams",
@@ -977,7 +978,7 @@ namespace Emby.M3uEditor.Plugin.Service
 
             bool hasStats = HasUsableStreamStats(stats);
 
-            var audioCodecLower = hasStats && !string.IsNullOrEmpty(stats?.AudioCodec)
+            var audioCodecLower = hasStats && !string.IsNullOrEmpty(stats.AudioCodec)
                 ? stats.AudioCodec.ToLowerInvariant() : null;
 
             var mediaSource = new MediaSourceInfo
