@@ -978,7 +978,7 @@ namespace Emby.M3uEditor.Plugin.Service
 
             bool hasStats = HasUsableStreamStats(stats);
 
-            var audioCodecLower = hasStats && !string.IsNullOrEmpty(stats?.AudioCodec)
+            var audioCodecLower = hasStats && !string.IsNullOrEmpty(stats.AudioCodec)
                 ? stats.AudioCodec.ToLowerInvariant() : null;
 
             var mediaSource = new MediaSourceInfo

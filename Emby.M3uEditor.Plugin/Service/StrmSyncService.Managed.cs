@@ -1184,7 +1184,6 @@ namespace Emby.M3uEditor.Plugin.Service
                 InvokeManagedPhase("after-manifest");
                 RecoverManagedTransition(root, mapping.MappingUuid);
                 mutationStarted = false;
-                stagingRoot = null;
 
                 result.Success = true;
                 result.FileCount = plan.Count;
