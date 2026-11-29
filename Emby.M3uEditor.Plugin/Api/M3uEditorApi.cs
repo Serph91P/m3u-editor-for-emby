@@ -798,12 +798,35 @@ namespace Emby.M3uEditor.Plugin.Api
             HttpClient httpClient,
             CancellationToken cancellationToken)
         {
-            var baseUrl = !string.IsNullOrWhiteSpace(request.Url)
-                ? request.Url.TrimEnd('/')
-                : (config.BaseUrl ?? string.Empty).TrimEnd('/');
-            var username = !string.IsNullOrWhiteSpace(request.Username) ? request.Username : config.Username;
-            var password = !string.IsNullOrWhiteSpace(request.Password) ? request.Password : config.Password;
-            if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+            var savedBaseUrl = (config.BaseUrl ?? string.Empty).Trim().TrimEnd('/');
+            var requestedUrl = (request.Url ?? string.Empty).Trim().TrimEnd('/');
+            var baseUrl = !string.IsNullOrWhiteSpace(requestedUrl) ? requestedUrl : savedBaseUrl;
+            if (string.IsNullOrEmpty(baseUrl))
+            {
+                return new TestConnectionResult
+                {
+                    Message = "Please configure the m3u-editor URL, username, and password first."
+                };
+            }
+
+            if (!Util.UrlValidator.IsValidHttpUrl(baseUrl))
+            {
+                return new TestConnectionResult
+                {
+                    Message = "The m3u-editor URL must be an absolute http:// or https:// URL."
+                };
+            }
+
+            // Stored credentials may only be sent to the saved origin. A different,
+            // unsaved URL must come with its own credentials.
+            var mayUseStoredCredentials = string.Equals(baseUrl, savedBaseUrl, StringComparison.OrdinalIgnoreCase);
+            var username = !string.IsNullOrWhiteSpace(request.Username)
+                ? request.Username
+                : (mayUseStoredCredentials ? config.Username : null);
+            var password = !string.IsNullOrWhiteSpace(request.Password)
+                ? request.Password
+                : (mayUseStoredCredentials ? config.Password : null);
+            if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
             {
                 return new TestConnectionResult
                 {
