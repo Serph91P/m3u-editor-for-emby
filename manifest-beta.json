@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Serph91P/m3u-editor-for-emby/main/Emby.M3uEditor.Plugin/thumb.png",
     "versions": [
       {
+        "version": "1.7.2.7",
+        "changelog": "## [1.7.2-beta.7](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.6...v1.7.2-beta.7) (2026-11-29)\n\n### Bug Fixes\n\n* **livetv:** bound buffered Live TV JSON responses ([#173](https://github.com/Serph91P/m3u-editor-for-emby/issues/173)) ([f333942](https://github.com/Serph91P/m3u-editor-for-emby/commit/f33394236f00a9179af0b7763af9f4896f05c262))\n* **update:** verify [secure] origin, size and SHA-256 digest before installing ([#170](https://github.com/Serph91P/m3u-editor-for-emby/issues/170)) ([9b13fca](https://github.com/Serph91P/m3u-editor-for-emby/commit/9b13fcad790a2d4a0c7be8ee8eea266672fe4d02))",
+        "targetAbi": "4.8.0.0",
+        "sourceUrl": "https://github.com/Serph91P/m3u-editor-for-emby/releases/download/v1.7.2-beta.7/Emby.M3uEditor.Plugin.dll",
+        "checksum": "e823dfc766ab88b482816cd307dd9278",
+        "timestamp": "2026-11-29T13:50:16Z"
+      },
+      {
         "version": "1.7.2.6",
         "changelog": "## [1.7.2-beta.6](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.5...v1.7.2-beta.6) (2026-11-29)\n\n### Bug Fixes\n\n* **api:** only send stored credentials to the saved Test Connection origin ([#171](https://github.com/Serph91P/m3u-editor-for-emby/issues/171)) ([7a00a72](https://github.com/Serph91P/m3u-editor-for-emby/commit/7a00a72ff6baa5b70a4757066661643f12aac63c))",
         "targetAbi": "4.8.0.0",
