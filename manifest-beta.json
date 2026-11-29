@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Serph91P/m3u-editor-for-emby/main/Emby.M3uEditor.Plugin/thumb.png",
     "versions": [
       {
+        "version": "1.7.2.5",
+        "changelog": "## [1.7.2-beta.5](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.4...v1.7.2-beta.5) (2026-11-29)\n\n### Bug Fixes\n\n* **logs:** redact Xtream credentials in movie, series and timeshift URLs ([#172](https://github.com/Serph91P/m3u-editor-for-emby/issues/172)) ([42d022f](https://github.com/Serph91P/m3u-editor-for-emby/commit/42d022f5151a9908cb793278a3c97240b8b8151c))",
+        "targetAbi": "4.8.0.0",
+        "sourceUrl": "https://github.com/Serph91P/m3u-editor-for-emby/releases/download/v1.7.2-beta.5/Emby.M3uEditor.Plugin.dll",
+        "checksum": "b5689a3093282d5a2485214ab6c12d47",
+        "timestamp": "2026-11-29T12:31:12Z"
+      },
+      {
         "version": "1.7.2.4",
         "changelog": "## [1.7.2-beta.4](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.3...v1.7.2-beta.4) (2026-11-28)\n\n### Bug Fixes\n\n* **livetv:** honor explicit stops across native play session replacements ([8b9b6da](https://github.com/Serph91P/m3u-editor-for-emby/commit/8b9b6daf3b384b2bd492aaa4f215573e9a77a6d9))\n* **livetv:** [secure] the original consumer on a delayed channel-switch stop ([222465b](https://github.com/Serph91P/m3u-editor-for-emby/commit/222465bdcba73153fd2524a4cbd02fc0520c998c))",
         "targetAbi": "4.8.0.0",
