@@ -1341,6 +1341,24 @@ namespace Emby.M3uEditor.Plugin.Service
             });
         }
 
+        /// <summary>
+        /// Validates generated NFO XML without DTD processing or external resolution.
+        /// A DOCTYPE fails validation instead of being parsed.
+        /// </summary>
+        internal static void ValidateManagedNfoXml(string content)
+        {
+            var settings = new System.Xml.XmlReaderSettings
+            {
+                DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+                XmlResolver = null,
+                CloseInput = true
+            };
+            using (var reader = System.Xml.XmlReader.Create(new StringReader(content ?? string.Empty), settings))
+            {
+                XDocument.Load(reader, LoadOptions.None);
+            }
+        }
+
         private static string BuildNfo(string rootName, M3uEditorNfo nfo)
         {
             var root = new XElement(rootName);
@@ -1429,7 +1447,7 @@ namespace Emby.M3uEditor.Plugin.Service
 
                 if (file.IsNfo)
                 {
-                    XDocument.Parse(file.Content, LoadOptions.None);
+                    ValidateManagedNfoXml(file.Content);
                 }
                 else
                 {
@@ -1569,7 +1587,7 @@ namespace Emby.M3uEditor.Plugin.Service
 
                 if (file.IsNfo)
                 {
-                    XDocument.Load(path, LoadOptions.None);
+                    ValidateManagedNfoXml(writtenContent);
                 }
             }
         }
