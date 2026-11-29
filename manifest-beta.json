@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Serph91P/m3u-editor-for-emby/main/Emby.M3uEditor.Plugin/thumb.png",
     "versions": [
       {
+        "version": "1.7.2.6",
+        "changelog": "## [1.7.2-beta.6](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.5...v1.7.2-beta.6) (2026-11-29)\n\n### Bug Fixes\n\n* **api:** only send stored credentials to the saved Test Connection origin ([#171](https://github.com/Serph91P/m3u-editor-for-emby/issues/171)) ([7a00a72](https://github.com/Serph91P/m3u-editor-for-emby/commit/7a00a72ff6baa5b70a4757066661643f12aac63c))",
+        "targetAbi": "4.8.0.0",
+        "sourceUrl": "https://github.com/Serph91P/m3u-editor-for-emby/releases/download/v1.7.2-beta.6/Emby.M3uEditor.Plugin.dll",
+        "checksum": "cdb0f913eb67257f58515e9d187b0458",
+        "timestamp": "2026-11-29T12:47:02Z"
+      },
+      {
         "version": "1.7.2.5",
         "changelog": "## [1.7.2-beta.5](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2-beta.4...v1.7.2-beta.5) (2026-11-29)\n\n### Bug Fixes\n\n* **logs:** redact Xtream credentials in movie, series and timeshift URLs ([#172](https://github.com/Serph91P/m3u-editor-for-emby/issues/172)) ([42d022f](https://github.com/Serph91P/m3u-editor-for-emby/commit/42d022f5151a9908cb793278a3c97240b8b8151c))",
         "targetAbi": "4.8.0.0",
