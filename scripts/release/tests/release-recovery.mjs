@@ -427,6 +427,37 @@ async function seedPublishedRelease(http, f, tag, source, channel, body) {
   return release;
 }
 
+test('shared sequence: live main advance during final global read leaves release refs untouched', { timeout: 180000 }, async () => {
+  const listing = {};
+  const f = await fixture('main', true), http = await githubFixture(null, listing);
+  try {
+    const { GitHub, runRelease } = await import('../release.mjs');
+    const tag = 'v1.7.2';
+    git(f.cwd, 'tag', tag, f.stable);
+    git(f.cwd, 'notes', `--ref=semantic-release-${tag}`, 'add', '-m', '{"channels":[null]}', tag);
+    git(f.cwd, 'push', 'origin', `refs/tags/${tag}`, `refs/notes/semantic-release-${tag}`);
+    await seedPublishedRelease(http, f, tag, f.stable, null, 'original stable notes');
+    await copyFile(join(root, '.releaserc.json'), join(f.cwd, '.releaserc.json'));
+    git(f.cwd, 'commit', '-am', 'fix: enable shared sequence'); git(f.cwd, 'push', 'origin', 'main');
+    const source = git(f.cwd, 'rev-parse', 'HEAD');
+    git(f.cwd, 'commit', '--allow-empty', '-m', 'fix: advance main');
+    const advanced = git(f.cwd, 'rev-parse', 'HEAD');
+    git(f.cwd, 'push', 'origin', `${advanced}:refs/heads/advance-fixture`);
+    git(f.cwd, 'checkout', '--detach', source);
+    redirectOrigin(f);
+    const refs = git(f.remote, 'for-each-ref', 'refs/tags', 'refs/notes');
+    let reads = 0;
+    listing.onReleaseList = () => {
+      if (++reads === 2) git(f.remote, 'update-ref', 'refs/heads/main', advanced, source);
+    };
+    const github = new GitHub('synthetic-token', http.base, http.base);
+    await assert.rejects(runRelease({ cwd: f.cwd, env: { ...runnerEnv(f), GITHUB_SHA: source }, github }));
+    assert.equal(git(f.remote, 'rev-parse', 'refs/heads/main'), advanced);
+    assert.equal(http.writes(), 0);
+    assert.equal(git(f.remote, 'for-each-ref', 'refs/tags', 'refs/notes'), refs);
+  } finally { await f.close(); await http.close(); }
+});
+
 test('shared sequence: hold develop until stable 1.7.3, then recover and promote cumulatively', { timeout: 180000 }, async () => {
   const listing = {};
   const f = await fixture('develop', true), http = await githubFixture({ operation: 'create', after: false, status: 500 }, listing);
@@ -508,6 +539,15 @@ foreach (var handle in assembly.GetCustomAttributes()) {
       await assert.rejects(run('develop', { RELEASE_CODEQL_RESULT: 'failure' }));
       assert.equal(git(f.remote, 'show-ref'), refs); assert.equal(http.writes(), count);
       if (expected === 'v1.7.4-beta.1') {
+        const stableRecord = http.releases.find(r => r.id === recovered.release.id);
+        const stableAssets = stableRecord.assets;
+        stableRecord.assets = stableAssets.filter(asset => asset.name !== 'Emby.M3uEditor.Plugin.dll');
+        try {
+          const result = await run('develop').then(() => null, error => error);
+          assert.equal(git(f.remote, 'show-ref'), refs, 'incomplete stable package must not reserve a beta');
+          assert.equal(http.writes(), count);
+          assert.match(result?.message ?? '', /Published release is incomplete/);
+        } finally { stableRecord.assets = stableAssets; }
         // Another channel's tag becomes visible after planning, before our write.
         let reads = 0;
         listing.onReleaseList = () => {

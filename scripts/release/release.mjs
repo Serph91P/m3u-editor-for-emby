@@ -593,13 +593,18 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
   if (!plan) { console.log('No release planned.'); return; }
   requireState(semver.valid(plan.version) && plan.gitTag === `v${plan.version}`, 'Invalid native release identity');
   requireState(plan.channel === (branch === 'develop' ? 'develop' : null), 'Unexpected native channel');
+  if (state && branch === 'develop' && shared(plan.gitTag)) {
+    // A published marker alone cannot open beta publication; verify the immutable stable bundle.
+    const { tag, source, release } = state.transition;
+    const anchor = { version: semver.valid(tag), gitTag: tag, gitHead: source, channel: null };
+    await reconcileBundle({ github, plan: anchor, built: await buildBundle({ cwd, plan: anchor }), release });
+  }
   const hasNotes = checkNotes(cwd, plan);
   if (plan.gitHead !== controller) await verifyHistoricalSource({ github, source: plan.gitHead, branch });
   const existing = releases.find(release => release.tag_name === plan.gitTag);
   if (existing && existing.draft !== false) requireState(existing.name === plan.gitTag && existing.target_commitish === plan.gitHead && existing.prerelease === (plan.channel !== null) && existing.body === plan.notes, 'Conflicting draft release identity or notes');
   const assets = plan.gitTag === frontier ? frontierAssets :
     await reconcileBundle({ github, plan, built: await buildBundle({ cwd, plan }), release: existing });
-  authority();
   if (state && plan.gitTag !== frontier) {
     const identities = list => JSON.stringify(list.filter(r => semver.valid(r.tag_name)).map(r =>
       [r.id, r.tag_name, r.name, r.target_commitish, r.prerelease, r.draft, r.body]).sort((a, b) => a[0] - b[0]));
@@ -608,6 +613,7 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
       'Release sequence changed during build; rerun against fresh authority');
   }
   let remoteTag = git(cwd, 'ls-remote', 'origin', `refs/tags/${plan.gitTag}`, `refs/tags/${plan.gitTag}^{}`);
+  authority();
   if (!remoteTag) {
     if (!git(cwd, 'tag', '--list', plan.gitTag)) git(cwd, 'tag', plan.gitTag, plan.gitHead);
     requireState(git(cwd, 'rev-parse', `${plan.gitTag}^{commit}`) === plan.gitHead, 'Conflicting local tag source');
@@ -616,6 +622,7 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
   remoteTag = git(cwd, 'ls-remote', 'origin', `refs/tags/${plan.gitTag}`, `refs/tags/${plan.gitTag}^{}`);
   requireState(remoteTag.split('\n').at(-1)?.split(/\s+/)[0] === plan.gitHead, 'Remote tag source mismatch');
   if (!(await remoteNotes(cwd, plan))) {
+    authority();
     if (!hasNotes) git(cwd, 'notes', `--ref=semantic-release-${plan.gitTag}`, 'add', '-m', JSON.stringify({ channels: [plan.channel ?? null] }), plan.gitTag);
     try { git(cwd, 'push', 'origin', `refs/notes/semantic-release-${plan.gitTag}`); } catch { /* An independent remote snapshot verifies an uncertain non-force push. */ }
   }
