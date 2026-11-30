@@ -31,7 +31,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         step = release_job.split("      - name: Release\n", 1)[1]
         self.assertIn("RELEASE_BUILD_RESULT: ${{ needs.build-and-test.result }}", step)
         self.assertIn("RELEASE_CODEQL_RESULT: ${{ needs.codeql.result }}", step)
-        self.assertIn("cancel-in-progress: false", CI)
+        self.assertIn("      group: release-publication\n      cancel-in-progress: false\n", release_job)
 
     def test_release_uses_locked_install_and_fixed_compatible_node(self):
         self.assertIn("node-version: '22.23.2'", CI)

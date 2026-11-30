@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Writable } from 'node:stream';
 import semanticRelease from 'semantic-release';
+import { analyzeCommits } from '@semantic-release/commit-analyzer';
+import { generateNotes } from '@semantic-release/release-notes-generator';
 
 import { createHash } from 'node:crypto';
 
@@ -423,6 +425,83 @@ export async function reconcileBundle({ github, plan, built, release }) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
+const transitionTag = 'v1.7.3';
+const legacyStableTag = 'v1.7.2';
+const core = tag => semver.valid(tag)?.split('-')[0];
+const shared = tag => semver.gte(core(tag), core(transitionTag));
+const nextCore = tag => semver.inc(core(tag), 'patch');
+const branchFor = tag => semver.prerelease(tag) ? 'develop' : 'main';
+const channelFor = tag => branchFor(tag) === 'develop' ? 'develop' : null;
+
+function remoteVersionTags(cwd) {
+  return git(cwd, 'ls-remote', 'origin', 'refs/tags/*').split('\n').filter(Boolean).flatMap(line => {
+    const [object, ref] = line.split('\t'), tag = ref.slice('refs/tags/'.length);
+    const version = semver.valid(tag);
+    return version && tag === `v${version}` ? [[tag, object]] : [];
+  });
+}
+
+function sequenceState(cwd, tagRefs, releases) {
+  const coordinates = new Map();
+  const cores = new Set();
+  for (const [tag, object] of tagRefs) {
+    requireState(git(cwd, 'rev-parse', `refs/tags/${tag}`) === object, `Remote release tag changed: ${tag}`);
+    if (shared(tag)) {
+      requireState(!cores.has(core(tag)), `Multiple releases reserve numeric core ${core(tag)}`);
+      requireState(!semver.prerelease(tag) || (tag === `v${core(tag)}-beta.1` && core(tag) !== core(transitionTag)), `Invalid shared sequence tag ${tag}`);
+      cores.add(core(tag));
+    }
+    coordinates.set(tag, { tag, source: git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`) });
+  }
+  for (const release of releases) {
+    const tag = release.tag_name;
+    if (tag !== `v${semver.valid(tag)}` || !semver.valid(tag)) continue;
+    const entry = coordinates.get(tag);
+    requireState(entry && !entry.release, `Missing tag or duplicate release for ${tag}`);
+    entry.release = release;
+  }
+  const entries = [...coordinates.values()].sort((a, b) => semver.rcompare(a.tag, b.tag));
+  const published = branch => entries.find(entry => branchFor(entry.tag) === branch && entry.release?.draft === false);
+  return { entries, published, transition: coordinates.get(transitionTag), reservations: entries.filter(({ tag, release }) => {
+    const frontier = published(branchFor(tag));
+    return release?.draft !== false && (shared(tag) || !frontier || semver.gt(tag, frontier.tag));
+  }) };
+}
+
+async function verifyCoordinate(cwd, github, entry, tip) {
+  const { tag, source, release } = entry;
+  const branch = branchFor(tag);
+  requireState(ancestor(cwd, source, tip), `Release ${tag} is outside ${branch} history`);
+  const { data: exact } = await github.request(`${repoPath}/releases/${release.id}`);
+  requireState(exact.id === release.id && exact.tag_name === tag && exact.name === tag && exact.draft === false &&
+    exact.prerelease === (branch === 'develop') && [source, branch].includes(exact.target_commitish) &&
+    exact.target_commitish === release.target_commitish && exact.body === release.body, `Conflicting published identity for ${tag}`);
+  requireState(await remoteNotes(cwd, { gitTag: tag, gitHead: source, channel: channelFor(tag) }), `Missing published channel notes for ${tag}`);
+}
+
+async function sharedPlan({ cwd, source, branch, state, reserved }) {
+  const previous = state.entries.find(entry => entry.release?.draft === false &&
+    (!reserved || semver.lt(entry.tag, reserved.tag)) && (branch === 'develop' || branchFor(entry.tag) === branch) &&
+    ancestor(cwd, entry.source, source));
+  requireState(previous, 'No published sequence anchor on source history');
+  const cfg = sourceConfig(cwd, source);
+  const plugins = new Map(cfg.plugins);
+  const log = git(cwd, 'log', '-z', '--format=%H%x00%B', `${previous.source}..${source}`);
+  const fields = log ? log.split('\0') : [];
+  const commits = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) commits.push({ hash: fields[i], message: fields[i + 1] });
+  const context = { cwd: root, commits, logger: { log() {} }, options: { repositoryUrl }, lastRelease: { gitTag: previous.tag, gitHead: previous.source, version: semver.valid(previous.tag) } };
+  const type = await analyzeCommits(plugins.get('@semantic-release/commit-analyzer'), context);
+  if (!type) return null;
+  const channel = branch === 'develop' ? 'develop' : null;
+  const version = reserved ? semver.valid(reserved.tag) : `${nextCore(state.entries[0].tag)}${channel ? '-beta.1' : ''}`;
+  const plan = { type, version, gitTag: `v${version}`, gitHead: source, channel };
+  const noteOptions = plugins.get('@semantic-release/release-notes-generator');
+  const releaseDate = git(cwd, 'show', '-s', '--format=%cs', source);
+  plan.notes = await generateNotes({ ...noteOptions, writerOpts: { ...noteOptions?.writerOpts, formatDate: () => releaseDate } }, { ...context, nextRelease: plan });
+  return plan;
+}
+
 export async function runRelease({ cwd = process.cwd(), env = process.env, github = new GitHub(env.GITHUB_TOKEN) } = {}) {
   const branch = env.GITHUB_REF_NAME, controller = env.GITHUB_SHA;
   const authority = () => {
@@ -435,9 +514,12 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
   await github.authenticate({ cwd, env });
   git(cwd, 'fetch', 'origin', 'refs/heads/main:refs/remotes/origin/main', 'refs/heads/develop:refs/remotes/origin/develop', 'refs/tags/*:refs/tags/*', 'refs/notes/*:refs/notes/*');
   const releases = await github.list(`${repoPath}/releases`);
+  const useShared = sourceConfig(cwd, controller).releaseSequence === 'shared-patch';
+  const tagRefs = useShared ? remoteVersionTags(cwd) : undefined;
+  const state = useShared ? sequenceState(cwd, tagRefs, releases) : undefined;
   const tags = git(cwd, 'tag', '--merged', controller).split('\n').filter(tag => {
     const version = semver.valid(tag);
-    return version && (branch === 'develop' ? semver.prerelease(version)?.[0] === 'beta' : !semver.prerelease(version));
+    return version && (!state || state.entries.some(entry => entry.tag === tag)) && (branch === 'develop' ? semver.prerelease(version)?.[0] === 'beta' : !semver.prerelease(version));
   }).sort((a, b) => semver.compare(a, b));
   const channel = branch === 'develop' ? 'develop' : null;
   let frontier, frontierAssets;
@@ -460,13 +542,47 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
     !releases.some(release => release.tag_name === tag && release.draft === false));
   // Older gaps are superseded only by an authenticated, source-reachable channel frontier.
   let plan;
+  if (state) {
+    requireState(state.entries.some(entry => entry.tag === legacyStableTag && entry.release?.draft === false), 'Missing published legacy stable baseline');
+    if (!incomplete.length && branch === 'develop' && state.transition?.release?.draft !== false) {
+      console.log(`Beta publication held until ${transitionTag} is published.`);
+      return;
+    }
+    requireState(state.reservations.length === incomplete.length && state.reservations.every(entry => incomplete.includes(entry.tag)), 'Another release reservation is active or outside the authorized source history');
+    const lastStable = state.published('main'), lastBeta = state.published('develop');
+    for (const entry of [lastStable, lastBeta].filter(Boolean)) {
+      await verifyCoordinate(cwd, github, entry, git(cwd, 'rev-parse', `refs/remotes/origin/${branchFor(entry.tag)}`));
+    }
+    if (state.transition?.release?.draft === false && state.transition !== lastStable) {
+      await verifyCoordinate(cwd, github, state.transition, git(cwd, 'rev-parse', 'refs/remotes/origin/main'));
+    }
+    if (!incomplete.length) {
+      plan = await sharedPlan({ cwd, source: controller, branch, state });
+      if (plan) {
+        requireState(branch !== 'develop' || ancestor(cwd, lastStable.source, controller), 'Merge main into develop before publishing beta');
+        requireState(branch !== 'main' || !lastBeta || ancestor(cwd, lastBeta.source, controller), 'Stable promotion does not contain the latest published beta');
+        requireState(state.transition?.release?.draft === false || plan.gitTag === transitionTag, `First shared release must be ${transitionTag}`);
+      }
+    }
+  }
   if (incomplete.length) {
     requireState(incomplete.length === 1, 'Multiple unresolved release tags; refusing version advance');
     const tag = incomplete[0], source = git(cwd, 'rev-parse', `${tag}^{commit}`);
     requireState(ancestor(cwd, source, controller), 'Release tag is not a controller ancestor');
-    plan = await planRelease({ cwd, source, branch, excludeTag: tag });
+    if (state && shared(tag)) {
+      const [reserved] = state.reservations;
+      requireState(state.entries[0] === reserved && core(tag) === nextCore(state.entries[1].tag) &&
+        (state.transition?.release?.draft === false || tag === transitionTag) &&
+        sourceConfig(cwd, source).releaseSequence === 'shared-patch', 'Unproven shared release reservation');
+      const lastBeta = state.published('develop'), lastStable = state.published('main');
+      requireState(branch === 'main' ? !lastBeta || ancestor(cwd, lastBeta.source, source) :
+        state.transition?.release?.draft === false && ancestor(cwd, lastStable.source, source), 'Reserved release lacks its promotion ancestry');
+      plan = await sharedPlan({ cwd, source, branch, state, reserved });
+    } else {
+      plan = await planRelease({ cwd, source, branch, excludeTag: tag });
+    }
     requireState(plan && plan.gitTag === tag && plan.gitHead === source && plan.version === semver.valid(tag), 'Historical native plan does not reproduce candidate identity');
-  } else {
+  } else if (!state) {
     plan = await planRelease({ cwd, source: controller, branch });
     if (!plan && tags.length) {
       const tag = tags.at(-1), source = git(cwd, 'rev-parse', `${tag}^{commit}`);
@@ -484,6 +600,13 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
   const assets = plan.gitTag === frontier ? frontierAssets :
     await reconcileBundle({ github, plan, built: await buildBundle({ cwd, plan }), release: existing });
   authority();
+  if (state && plan.gitTag !== frontier) {
+    const identities = list => JSON.stringify(list.filter(r => semver.valid(r.tag_name)).map(r =>
+      [r.id, r.tag_name, r.name, r.target_commitish, r.prerelease, r.draft, r.body]).sort((a, b) => a[0] - b[0]));
+    const latest = await github.list(`${repoPath}/releases`);
+    requireState(identities(latest) === identities(releases) && JSON.stringify(remoteVersionTags(cwd)) === JSON.stringify(tagRefs),
+      'Release sequence changed during build; rerun against fresh authority');
+  }
   let remoteTag = git(cwd, 'ls-remote', 'origin', `refs/tags/${plan.gitTag}`, `refs/tags/${plan.gitTag}^{}`);
   if (!remoteTag) {
     if (!git(cwd, 'tag', '--list', plan.gitTag)) git(cwd, 'tag', plan.gitTag, plan.gitHead);

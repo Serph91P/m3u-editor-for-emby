@@ -136,7 +136,7 @@ jobs:
   release:
     name: Release
     concurrency:
-      group: release-${{ github.ref }}
+      group: release-publication
       cancel-in-progress: false
     needs: [build-and-test, codeql]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')

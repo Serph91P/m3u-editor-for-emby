@@ -2,11 +2,24 @@
 
 CI runs **`node scripts/release/release.mjs`** for both first publication and recovery.
 Do not retry publication with the native semantic-release CLI or delete an orphan tag.
-`.releaserc.json` defaults that CLI to dry-run: it remains the version/notes/floor,
-prepare-command and asset-definition contract, not a second publication pipeline.
-The controller calls the locked semantic-release JS API with `dryRun: true` in a
-disposable local Git snapshot. Only that snapshot omits a candidate tag; production
-refs and `GITHUB_SHA` are never rewritten. No dependencies are patched.
+`.releaserc.json` defaults that CLI to dry-run; only the controller determines a
+new shared-sequence version. It uses the same locked commit analyzer, notes
+generator, prepare command and asset definitions. For a legacy reservation it
+still invokes the historical native planner in a disposable Git snapshot with
+that candidate tag omitted. Production refs and `GITHUB_SHA` are never rewritten.
+
+The `main` and `develop` release jobs share one concurrency group. The controller
+joins remote version tags with the complete authenticated release list, including
+drafts, and rechecks both before reserving a version. An active reservation on the
+other branch blocks new publication; rerun its owning branch first. Do not rerun
+pre-transition workflows after enabling the shared sequence: those old workflow
+definitions do not cooperate with the shared concurrency group.
+
+Legacy releases through `v1.7.2` retain their tags, notes and assets. Fresh betas
+are held until the exact `v1.7.3` stable tag, published release and channel notes
+are verified. Then, e.g. `v1.7.4-beta.1`, `v1.7.5-beta.1`, `v1.7.6`: each uses
+a different numeric core. Stable notes cover the previous stable through the
+cumulative promotion; beta notes start from the newest reachable published build.
 
 ## Required authority and source
 
@@ -35,7 +48,8 @@ list is paginated, including drafts. Missing older releases
 below that frontier are superseded historical gaps and remain untouched. Without a
 frontier, all matching candidates are considered. A tag-only or notes-present
 candidate **above** the frontier is reconciled before any new version; multiple
-unresolved candidates stop without writes. There are no version-specific exceptions.
+unresolved candidates stop without writes. New shared reservations cannot be
+superseded by advancing the other channel.
 
 Notes use semantic-release v25's `refs/notes/semantic-release-<tag>` format. The
 prerelease identifier `beta` is not a channel: native develop notes contain

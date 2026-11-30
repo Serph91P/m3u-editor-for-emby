@@ -1,4 +1,8 @@
 import importlib.util
+import hashlib
+import io
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -36,12 +40,12 @@ class UpdateManifestTests(unittest.TestCase):
         self.assertFalse(entry["_prerelease"])
 
     def test_release_fixture_maps_beta_version_and_asset(self):
-        release = self._release("v2.5.0-beta.3", True)
+        release = self._release("v1.7.2-beta.3", True)
 
         with patch.object(MODULE, "md5_of_url", return_value="fixture-md5"):
             entry = MODULE.build_version_entry(release, "fixture-token")
 
-        self.assertEqual("2.5.0.3", entry["version"])
+        self.assertEqual("1.7.2.3", entry["version"])
         self.assertTrue(entry["_prerelease"])
         self.assertEqual("Emby.M3uEditor.Plugin.dll", MODULE.find_dll_asset(release)["name"])
 
@@ -71,6 +75,25 @@ class UpdateManifestTests(unittest.TestCase):
         self.assertEqual([stable_entry], stable)
         self.assertEqual([beta_entry, stable_entry], beta)
 
+    def test_emitted_catalogs_rank_real_shared_builds_and_omit_legacy_collisions(self):
+        sequence = [("v1.7.2", False), ("v1.7.2-beta.7", True), ("v1.7.3", False),
+                    ("v1.7.4-beta.1", True), ("v1.7.5-beta.1", True), ("v1.7.6", False)]
+        releases = [self._release(tag, pre) for tag, pre in sequence]
+        # The GitHub order/date need not agree with the version order.
+        releases[1]["published_at"] = "2026-12-01T00:00:00Z"
+        with tempfile.TemporaryDirectory() as out, patch.dict(MODULE.os.environ, {"GITHUB_TOKEN": "fixture"}), \
+                patch.object(MODULE.sys, "argv", [str(SCRIPT), "--out", out]), \
+                patch.object(MODULE, "fetch_releases", return_value=releases), \
+                patch.object(MODULE.urllib.request, "urlopen", side_effect=lambda req, **_: io.BytesIO(req.full_url.rsplit("/", 1)[-1].encode())):
+            self.assertEqual(0, MODULE.main())
+            stable = json.loads((Path(out) / "manifest.json").read_text())[0]["versions"]
+            beta = json.loads((Path(out) / "manifest-beta.json").read_text())[0]["versions"]
+        self.assertEqual(["1.7.6.0", "1.7.3.0", "1.7.2.0"], [e["version"] for e in stable])
+        self.assertEqual(["1.7.6.0", "1.7.5.0", "1.7.4.0", "1.7.3.0", "1.7.2.0"], [e["version"] for e in beta])
+        for entry, tag in zip(beta, ["v1.7.6", "v1.7.5-beta.1", "v1.7.4-beta.1", "v1.7.3", "v1.7.2"], strict=True):
+            self.assertTrue(entry["sourceUrl"].endswith(f"/{tag}/Emby.M3uEditor.Plugin.dll"))
+            self.assertEqual(hashlib.md5(tag.encode()).hexdigest(), entry["checksum"])
+
     @staticmethod
     def _release(tag, prerelease):
         asset_name = "Emby.M3uEditor.Plugin.dll"
@@ -82,7 +105,7 @@ class UpdateManifestTests(unittest.TestCase):
             "assets": [
                 {
                     "name": asset_name,
-                    "url": "https://api.github.com/assets/1",
+                    "url": f"https://api.github.com/assets/{tag}",
                     "browser_download_url": (
                         "https://github.com/Serph91P/m3u-editor-for-emby/releases/"
                         f"download/{tag}/{asset_name}"
