@@ -111,6 +111,8 @@ that an injected real test failure prevents DLL publication. The release loader
 smoke invokes no prepare or publish hooks. See
 [`scripts/release/SECURITY.md`](scripts/release/SECURITY.md) for audit policy.
 
-Successful CI releases explicitly call the reusable manifest workflow with the
-same source SHA. Manual manifest dispatch and human release events remain
-available; token-generated release events alone are not a continuation.
+Successful CI releases call `refresh-plugin-catalogs.yml` with the exact source
+SHA. After the [catalog cutover](scripts/release/README.md#catalog-writer-cutover),
+refresh catalogs for edits to legacy releases via **Refresh Plugin Catalogs** on
+the default branch (`main`). Token-generated release events alone are not a CI
+continuation.

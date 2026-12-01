@@ -67,8 +67,9 @@ The controller resumes these states:
    (including HTTP 422) is resolved by readback, not blind duplication.
 5. Fully published: verify all four assets and return success without release
    writes. Historical native release dates/bodies and branch target metadata are
-   preserved. Success still permits the existing `update-manifests` workflow call
-   with the **controller** `source_sha`; the generator reads published releases.
+   preserved. Success still permits the `update-manifests` CI job to call
+   `refresh-plugin-catalogs.yml` with the **controller** `source_sha`; the generator
+   reads published releases.
    Default `manifest.json` / `manifest-beta.json` paths are unchanged.
 
 DLL/ZIP/SHA256/MD5 form one bundle. New builds normalize compiler paths and ZIP
@@ -114,6 +115,32 @@ that draft in the list can create a duplicate. Establish visibility before retry
 an uncertain run; visible duplicate/conflicting drafts fail closed and are never
 automatically selected, renamed or deleted. No dispatch/release-event workaround
 or new account is needed.
+
+## Catalog writer cutover
+
+GitHub loads the workflow definition for a release event from the tagged revision.
+Renaming the workflow on the branches does not retire the old definition on
+immutable legacy tags. That old writer can regenerate the entire catalog using the
+legacy schema, even when only a release description was edited.
+
+Owner checklist, after review and separate authorization for integration:
+
+1. Before merging to `develop` (a successful no-release run can still refresh the
+   catalogs), disable only the old **Update Plugin Manifests** workflow ID
+   `270568197` (`.github/workflows/update-manifests.yml`). Read back its disabled
+   state. Do not edit legacy tags, releases or DLLs.
+2. Before allowing the first replacement write, cancel or let finish all active
+   and queued runs of that old workflow **and** pre-cutover CI runs that can still
+   call it as a reusable workflow. Confirm they are terminal; do not rerun them
+   after the cutover. Disabling the standalone workflow is not proof that its
+   old callers have drained.
+3. Use only **Refresh Plugin Catalogs** (`refresh-plugin-catalogs.yml`) going
+   forward. CI passes its exact successful source SHA. Human release events that
+   reach the replacement use the generator from the default branch, not the event
+   tag. For legacy release edits, dispatch **Refresh Plugin Catalogs** on `main`
+   once the replacement is on the default branch. The manual path does not accept
+   a source override. Verify both public manifests on `gh-pages`; their URLs do
+   not change.
 
 ## Offline verification
 

@@ -192,6 +192,6 @@ jobs:
     if: needs.release.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
     permissions:
       contents: write
-    uses: ./.github/workflows/update-manifests.yml
+    uses: ./.github/workflows/refresh-plugin-catalogs.yml
     with:
       source_sha: ${{ github.sha }}
