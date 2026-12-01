@@ -62,12 +62,14 @@ localStorage.removeItem('guide-tagids');
 ### Stable and beta releases
 
 After a stable promotion from `develop` to `main`, merge `main` back into
-`develop` before accepting further beta-release work. This keeps the beta
-numeric core ahead of the stable updater version. The release pipeline refuses
-a beta whose core is not strictly greater than the latest stable `main` tag;
-the failure message directs the required back-sync. There is deliberately no
-automation that opens or merges this back-sync PR: it remains a reviewed branch
-operation.
+`develop` before accepting further beta-release work so the next beta includes
+the published stable changes. A back-sync by itself does not release anything.
+Every new beta or stable release consumes the next shared numeric patch; the
+`-beta.1` suffix selects the beta channel, not a second version counter. A
+stable promotion must include the latest published beta. The first release on
+the shared sequence is stable `v1.7.3`; CI on `develop` defers fresh betas until
+that release is published and verified. Back-sync remains a reviewed branch
+operation, not an automated merge.
 
 Keep unrelated changes on separate short-lived branches. Do not carry an
 uncommitted change into unrelated work; commit a work-in-progress snapshot or
@@ -109,6 +111,8 @@ that an injected real test failure prevents DLL publication. The release loader
 smoke invokes no prepare or publish hooks. See
 [`scripts/release/SECURITY.md`](scripts/release/SECURITY.md) for audit policy.
 
-Successful CI releases explicitly call the reusable manifest workflow with the
-same source SHA. Manual manifest dispatch and human release events remain
-available; token-generated release events alone are not a continuation.
+Successful CI releases call `refresh-plugin-catalogs.yml` with the exact source
+SHA. After the [catalog cutover](scripts/release/README.md#catalog-writer-cutover),
+refresh catalogs for edits to legacy releases via **Refresh Plugin Catalogs** on
+the default branch (`main`). Token-generated release events alone are not a CI
+continuation.

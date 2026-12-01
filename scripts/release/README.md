@@ -2,11 +2,24 @@
 
 CI runs **`node scripts/release/release.mjs`** for both first publication and recovery.
 Do not retry publication with the native semantic-release CLI or delete an orphan tag.
-`.releaserc.json` defaults that CLI to dry-run: it remains the version/notes/floor,
-prepare-command and asset-definition contract, not a second publication pipeline.
-The controller calls the locked semantic-release JS API with `dryRun: true` in a
-disposable local Git snapshot. Only that snapshot omits a candidate tag; production
-refs and `GITHUB_SHA` are never rewritten. No dependencies are patched.
+`.releaserc.json` defaults that CLI to dry-run; only the controller determines a
+new shared-sequence version. It uses the same locked commit analyzer, notes
+generator, prepare command and asset definitions. For a legacy reservation it
+still invokes the historical native planner in a disposable Git snapshot with
+that candidate tag omitted. Production refs and `GITHUB_SHA` are never rewritten.
+
+The `main` and `develop` release jobs share one concurrency group. The controller
+joins remote version tags with the complete authenticated release list, including
+drafts, and rechecks both before reserving a version. An active reservation on the
+other branch blocks new publication; rerun its owning branch first. Do not rerun
+pre-transition workflows after enabling the shared sequence: those old workflow
+definitions do not cooperate with the shared concurrency group.
+
+Legacy releases through `v1.7.2` retain their tags, notes and assets. Fresh betas
+are held until the exact `v1.7.3` stable tag, published release and channel notes
+are verified. Then, e.g. `v1.7.4-beta.1`, `v1.7.5-beta.1`, `v1.7.6`: each uses
+a different numeric core. Stable notes cover the previous stable through the
+cumulative promotion; beta notes start from the newest reachable published build.
 
 ## Required authority and source
 
@@ -35,7 +48,8 @@ list is paginated, including drafts. Missing older releases
 below that frontier are superseded historical gaps and remain untouched. Without a
 frontier, all matching candidates are considered. A tag-only or notes-present
 candidate **above** the frontier is reconciled before any new version; multiple
-unresolved candidates stop without writes. There are no version-specific exceptions.
+unresolved candidates stop without writes. New shared reservations cannot be
+superseded by advancing the other channel.
 
 Notes use semantic-release v25's `refs/notes/semantic-release-<tag>` format. The
 prerelease identifier `beta` is not a channel: native develop notes contain
@@ -53,8 +67,9 @@ The controller resumes these states:
    (including HTTP 422) is resolved by readback, not blind duplication.
 5. Fully published: verify all four assets and return success without release
    writes. Historical native release dates/bodies and branch target metadata are
-   preserved. Success still permits the existing `update-manifests` workflow call
-   with the **controller** `source_sha`; the generator reads published releases.
+   preserved. Success still permits the `update-manifests` CI job to call
+   `refresh-plugin-catalogs.yml` with the **controller** `source_sha`; the generator
+   reads published releases.
    Default `manifest.json` / `manifest-beta.json` paths are unchanged.
 
 DLL/ZIP/SHA256/MD5 form one bundle. New builds normalize compiler paths and ZIP
@@ -100,6 +115,32 @@ that draft in the list can create a duplicate. Establish visibility before retry
 an uncertain run; visible duplicate/conflicting drafts fail closed and are never
 automatically selected, renamed or deleted. No dispatch/release-event workaround
 or new account is needed.
+
+## Catalog writer cutover
+
+GitHub loads the workflow definition for a release event from the tagged revision.
+Renaming the workflow on the branches does not retire the old definition on
+immutable legacy tags. That old writer can regenerate the entire catalog using the
+legacy schema, even when only a release description was edited.
+
+Owner checklist, after review and separate authorization for integration:
+
+1. Before merging to `develop` (a successful no-release run can still refresh the
+   catalogs), disable only the old **Update Plugin Manifests** workflow ID
+   `270568197` (`.github/workflows/update-manifests.yml`). Read back its disabled
+   state. Do not edit legacy tags, releases or DLLs.
+2. Before allowing the first replacement write, cancel or let finish all active
+   and queued runs of that old workflow **and** pre-cutover CI runs that can still
+   call it as a reusable workflow. Confirm they are terminal; do not rerun them
+   after the cutover. Disabling the standalone workflow is not proof that its
+   old callers have drained.
+3. Use only **Refresh Plugin Catalogs** (`refresh-plugin-catalogs.yml`) going
+   forward. CI passes its exact successful source SHA. Human release events that
+   reach the replacement use the generator from the default branch, not the event
+   tag. For legacy release edits, dispatch **Refresh Plugin Catalogs** on `main`
+   once the replacement is on the default branch. The manual path does not accept
+   a source override. Verify both public manifests on `gh-pages`; their URLs do
+   not change.
 
 ## Offline verification
 

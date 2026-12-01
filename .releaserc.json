@@ -1,5 +1,6 @@
 {
   "dryRun": true,
+  "releaseSequence": "shared-patch",
   "branches": [
     "main",
     { "name": "develop", "prerelease": "beta" }

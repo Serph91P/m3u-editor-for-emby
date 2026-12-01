@@ -34,6 +34,7 @@ async function githubFixture(failure, creation = {}) {
     let result;
     if (req.method === 'GET' && path === '/releases') {
       const page = Number(url.searchParams.get('page') || 1);
+      if (page === 2) creation.onReleaseList?.();
       if (page === 1) res.setHeader('Link', `<http://127.0.0.1:${server.address().port}${url.pathname}?page=2>; rel="next"`);
       if (page === 2 && releases.length && staleLists-- > 0) return send(200, []);
       return send(200, page === 1 ? [] : releases.map(({ assets, ...release }) => ({ ...release, ...(creation.stalePublishedList ? { draft: true } : {}) })));
@@ -394,7 +395,9 @@ async function fixture(branch = 'develop', product = false) {
   await mkdir(cwd);
   if (product) execFileSync('tar', ['-x', '-C', cwd], { input: execFileSync('git', ['archive', 'HEAD'], { cwd: root, maxBuffer: 30 * 1024 * 1024 }) });
   await mkdir(join(cwd, 'scripts/release'), { recursive: true });
-  await copyFile(join(root, '.releaserc.json'), join(cwd, '.releaserc.json'));
+  const historicalConfig = JSON.parse(await readFile(join(root, '.releaserc.json'), 'utf8'));
+  delete historicalConfig.releaseSequence;
+  await writeFile(join(cwd, '.releaserc.json'), JSON.stringify(historicalConfig));
   await copyFile(join(root, 'scripts/release/verify-beta-version-floor.mjs'), join(cwd, 'scripts/release/verify-beta-version-floor.mjs'));
   git(dir, 'init', '--initial-branch=main', cwd);
   git(cwd, 'config', 'user.name', 'Fixture');
@@ -423,6 +426,157 @@ async function seedPublishedRelease(http, f, tag, source, channel, body) {
   http.releases.push(release);
   return release;
 }
+
+test('shared sequence: live main advance during final global read leaves release refs untouched', { timeout: 180000 }, async () => {
+  const listing = {};
+  const f = await fixture('main', true), http = await githubFixture(null, listing);
+  try {
+    const { GitHub, runRelease } = await import('../release.mjs');
+    const tag = 'v1.7.2';
+    git(f.cwd, 'tag', tag, f.stable);
+    git(f.cwd, 'notes', `--ref=semantic-release-${tag}`, 'add', '-m', '{"channels":[null]}', tag);
+    git(f.cwd, 'push', 'origin', `refs/tags/${tag}`, `refs/notes/semantic-release-${tag}`);
+    await seedPublishedRelease(http, f, tag, f.stable, null, 'original stable notes');
+    await copyFile(join(root, '.releaserc.json'), join(f.cwd, '.releaserc.json'));
+    git(f.cwd, 'commit', '-am', 'fix: enable shared sequence'); git(f.cwd, 'push', 'origin', 'main');
+    const source = git(f.cwd, 'rev-parse', 'HEAD');
+    git(f.cwd, 'commit', '--allow-empty', '-m', 'fix: advance main');
+    const advanced = git(f.cwd, 'rev-parse', 'HEAD');
+    git(f.cwd, 'push', 'origin', `${advanced}:refs/heads/advance-fixture`);
+    git(f.cwd, 'checkout', '--detach', source);
+    redirectOrigin(f);
+    const refs = git(f.remote, 'for-each-ref', 'refs/tags', 'refs/notes');
+    let reads = 0;
+    listing.onReleaseList = () => {
+      if (++reads === 2) git(f.remote, 'update-ref', 'refs/heads/main', advanced, source);
+    };
+    const github = new GitHub('synthetic-token', http.base, http.base);
+    await assert.rejects(runRelease({ cwd: f.cwd, env: { ...runnerEnv(f), GITHUB_SHA: source }, github }));
+    assert.equal(git(f.remote, 'rev-parse', 'refs/heads/main'), advanced);
+    assert.equal(http.writes(), 0);
+    assert.equal(git(f.remote, 'for-each-ref', 'refs/tags', 'refs/notes'), refs);
+  } finally { await f.close(); await http.close(); }
+});
+
+test('shared sequence: hold develop until stable 1.7.3, then recover and promote cumulatively', { timeout: 180000 }, async () => {
+  const listing = {};
+  const f = await fixture('develop', true), http = await githubFixture({ operation: 'create', after: false, status: 500 }, listing);
+  try {
+    const { GitHub, runRelease } = await import('../release.mjs');
+    const github = new GitHub('synthetic-token', http.base, http.base);
+    const run = (branch, overrides = {}) => runRelease({ cwd: f.cwd, github, env: {
+      ...runnerEnv(f), GITHUB_REF_NAME: branch, GITHUB_REF: `refs/heads/${branch}`, GITHUB_SHA: git(f.cwd, 'rev-parse', 'HEAD'), ...overrides,
+    } });
+    for (const [name, channel, branch] of [['v1.7.2', null, 'main'], ['v1.7.2-beta.7', 'develop', 'develop']]) {
+      git(f.cwd, 'tag', name, f.stable);
+      git(f.cwd, 'notes', `--ref=semantic-release-${name}`, 'add', '-m', JSON.stringify({ channels: [channel] }), name);
+      git(f.cwd, 'push', 'origin', `refs/tags/${name}`, `refs/notes/semantic-release-${name}`);
+      const release = await seedPublishedRelease(http, { ...f, branch }, name, f.stable, channel, 'original legacy notes');
+      if (channel) { release.id++; release.assets.forEach(asset => { asset.id += 100; }); }
+    }
+    const legacy = JSON.stringify(http.releases);
+    redirectOrigin(f);
+    const cfg = JSON.parse(await readFile(join(f.cwd, '.releaserc.json'), 'utf8'));
+    cfg.releaseSequence = 'shared-patch';
+    await writeFile(join(f.cwd, '.releaserc.json'), JSON.stringify(cfg));
+    git(f.cwd, 'commit', '-am', 'fix: enable shared sequence'); git(f.cwd, 'push', 'origin', 'develop');
+    const noWrite = async (branch) => {
+      const refs = git(f.remote, 'show-ref'), writes = http.writes();
+      await run(branch);
+      assert.equal(git(f.remote, 'show-ref'), refs); assert.equal(http.writes(), writes);
+    };
+    await noWrite('develop');
+    git(f.cwd, 'checkout', 'main'); git(f.cwd, 'merge', '--no-ff', 'develop'); git(f.cwd, 'push', 'origin', 'main');
+    await assert.rejects(run('main'), /creation.*uncertain/i);
+    assert.equal(git(f.remote, 'rev-parse', 'refs/tags/v1.7.3'), git(f.cwd, 'rev-parse', 'HEAD'));
+    git(f.cwd, 'checkout', 'develop');
+    await noWrite('develop'); // tag alone is insufficient
+    git(f.cwd, 'checkout', 'main');
+    const transitionSource = git(f.cwd, 'rev-parse', 'HEAD');
+    git(f.cwd, 'commit', '--allow-empty', '-m', 'ci: retry controller'); git(f.cwd, 'push', 'origin', 'main');
+    await assert.rejects(run('main'), /No trusted push CI/);
+    http.runs.push({ id: 100, workflow_id: 42, path: '.github/workflows/ci.yml', head_sha: transitionSource, head_branch: 'main', event: 'push', head_repository: { full_name: 'Serph91P/m3u-editor-for-emby', fork: false }, status: 'completed', jobs: [
+      { name: 'Build & Test', conclusion: 'success', head_sha: transitionSource },
+      { name: 'CodeQL Security Analysis', conclusion: 'success', head_sha: transitionSource },
+    ] });
+    const recovered = await run('main');
+    assert.equal(recovered.plan.gitTag, 'v1.7.3');
+    assert.equal(recovered.release.target_commitish, transitionSource);
+    const dllProbe = join(f.dir, 'ReadAssembly.cs');
+    await writeFile(dllProbe, `using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using var pe = new PEReader(File.OpenRead(args[0]));
+var md = pe.GetMetadataReader();
+var assembly = md.GetAssemblyDefinition();
+Console.WriteLine(assembly.Version);
+foreach (var handle in assembly.GetCustomAttributes()) {
+    var attribute = md.GetCustomAttribute(handle);
+    if (attribute.Constructor.Kind != HandleKind.MemberReference) continue;
+    var member = md.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+    if (member.Parent.Kind != HandleKind.TypeReference) continue;
+    var type = md.GetTypeReference((TypeReferenceHandle)member.Parent);
+    if (md.GetString(type.Name) != "AssemblyInformationalVersionAttribute") continue;
+    var value = md.GetBlobReader(attribute.Value);
+    value.ReadUInt16();
+    Console.WriteLine(value.ReadSerializedString());
+}`);
+    const verifyDll = async ({ plan, release }, version, informational) => {
+      const dll = release.assets.find(a => a.name === 'Emby.M3uEditor.Plugin.dll');
+      const file = join(f.dir, dll.name);
+      const { data: bytes } = await github.request(`/repos/Serph91P/m3u-editor-for-emby/releases/assets/${dll.id}`, { binary: true });
+      await writeFile(file, bytes);
+      const lines = execFileSync('dotnet', ['run', '--file', dllProbe, '--', file], { cwd: f.dir, encoding: 'utf8' }).trim().split('\n');
+      assert.deepEqual(lines.slice(-2), [version, `${informational}+${plan.gitHead}`]);
+      assert.equal(dll.digest, `sha256:${createHash('sha256').update(bytes).digest('hex')}`);
+    };
+    await verifyDll(recovered, '1.7.3.0', '1.7.3');
+    git(f.cwd, 'checkout', 'develop'); git(f.cwd, 'merge', '--ff-only', 'main'); git(f.cwd, 'push', 'origin', 'develop');
+    await noWrite('develop');
+    for (const [message, expected] of [['feat: first beta change', 'v1.7.4-beta.1'], ['fix: second beta change', 'v1.7.5-beta.1']]) {
+      await writeFile(join(f.cwd, 'fixture'), message);
+      git(f.cwd, 'commit', '-am', message); git(f.cwd, 'push', 'origin', 'develop');
+      const refs = git(f.remote, 'show-ref'), count = http.writes();
+      await assert.rejects(run('develop', { RELEASE_CODEQL_RESULT: 'failure' }));
+      assert.equal(git(f.remote, 'show-ref'), refs); assert.equal(http.writes(), count);
+      if (expected === 'v1.7.4-beta.1') {
+        const stableRecord = http.releases.find(r => r.id === recovered.release.id);
+        const stableAssets = stableRecord.assets;
+        stableRecord.assets = stableAssets.filter(asset => asset.name !== 'Emby.M3uEditor.Plugin.dll');
+        try {
+          const result = await run('develop').then(() => null, error => error);
+          assert.equal(git(f.remote, 'show-ref'), refs, 'incomplete stable package must not reserve a beta');
+          assert.equal(http.writes(), count);
+          assert.match(result?.message ?? '', /Published release is incomplete/);
+        } finally { stableRecord.assets = stableAssets; }
+        // Another channel's tag becomes visible after planning, before our write.
+        let reads = 0;
+        listing.onReleaseList = () => {
+          if (++reads === 2) git(f.remote, 'update-ref', 'refs/tags/v1.7.4', transitionSource);
+        };
+        await assert.rejects(run('develop'), /Release sequence changed during build/);
+        delete listing.onReleaseList;
+        const reserved = git(f.remote, 'show-ref');
+        await assert.rejects(run('develop'), /Another release reservation is active/);
+        assert.equal(git(f.remote, 'show-ref'), reserved);
+        assert.equal(http.writes(), count);
+        git(f.remote, 'update-ref', '-d', 'refs/tags/v1.7.4');
+      }
+      const { plan, release } = await run('develop');
+      assert.equal(plan.gitTag, expected); assert.equal(release.target_commitish, git(f.remote, 'rev-parse', expected));
+      assert.equal(release.prerelease, true);
+      if (expected === 'v1.7.4-beta.1') await verifyDll({ plan, release }, '1.7.4.0', '1.7.4-beta.1');
+    }
+    git(f.cwd, 'checkout', 'main'); git(f.cwd, 'merge', '--no-ff', 'develop'); git(f.cwd, 'push', 'origin', 'main');
+    const { plan, release } = await run('main');
+    assert.equal(plan.gitTag, 'v1.7.6'); assert.equal(release.prerelease, false);
+    assert.match(release.body, /first beta change/); assert.match(release.body, /second beta change/);
+    assert.equal(JSON.stringify(http.releases.slice(0, 2)), legacy);
+    git(f.cwd, 'checkout', 'develop'); git(f.cwd, 'merge', '--ff-only', 'main'); git(f.cwd, 'push', 'origin', 'develop');
+    await noWrite('develop');
+    git(f.cwd, 'commit', '--allow-empty', '-m', 'fix: first change after promotion'); git(f.cwd, 'push', 'origin', 'develop');
+    assert.equal((await run('develop')).plan.gitTag, 'v1.7.7-beta.1');
+  } finally { await f.close(); await http.close(); }
+});
 
 for (const scenario of ['main-first', 'develop-first', 'main-fresh', 'develop-fresh', 'tag-only-old-source', 'tag-only-old-source-main-advanced', 'notes-only-old-source', 'notes-push-failure', 'tag-push-failure', 'legacy-published-noop', 'original-zip-partial']) {
   test(`real runner and builder: ${scenario}, immutable source and ${scenario === 'develop-first' ? 'mandatory stable-floor rejection' : 'verified rerun'}`, { timeout: 180000 }, async () => {

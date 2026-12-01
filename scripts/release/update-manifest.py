@@ -111,8 +111,8 @@ def parse_semver(tag: str) -> tuple[int, int, int, str | None] | None:
 
 
 def to_emby_version(major: int, minor: int, patch: int, pre: str | None) -> str:
-    """semver -> 4-segment Emby version. Stable = X.Y.Z.0; beta.N -> X.Y.Z.N."""
-    if pre is None:
+    """Use the DLL core for shared releases; preserve legacy catalog coordinates."""
+    if pre is None or (major, minor, patch) >= (1, 7, 3):
         return f"{major}.{minor}.{patch}.0"
     n = 1
     m = re.search(r"\.(\d+)$", pre)
@@ -200,7 +200,10 @@ def build_manifest(versions: list[dict]) -> list[dict]:
 
 def partition_versions(entries: list[dict]) -> tuple[list[dict], list[dict]]:
     stable = [entry for entry in entries if not entry["_prerelease"]]
-    return stable, list(entries)
+    stable_cores = {entry["version"].rsplit(".", 1)[0] for entry in stable}
+    # Omit colliding betas rather than re-label historical DLLs.
+    beta = [entry for entry in entries if not entry["_prerelease"] or entry["version"].rsplit(".", 1)[0] not in stable_cores]
+    return stable, beta
 
 
 def main() -> int:
@@ -229,8 +232,7 @@ def main() -> int:
         if e:
             entries.append(e)
 
-    # Sort newest first by published_at.
-    entries.sort(key=lambda e: e.get("timestamp") or "", reverse=True)
+    entries.sort(key=lambda e: tuple(map(int, e["version"].split("."))), reverse=True)
 
     stable, all_entries = partition_versions(entries)
 
