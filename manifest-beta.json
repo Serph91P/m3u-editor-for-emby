@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Serph91P/m3u-editor-for-emby/main/Emby.M3uEditor.Plugin/thumb.png",
     "versions": [
       {
+        "version": "1.8.0.1",
+        "changelog": "## [1.8.0-beta.1](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.3-beta.1...v1.8.0-beta.1) (2026-12-19)\n\n### Features\n\n* integrate primary projection into cached xmltv and json guides ([07cdd38](https://github.com/Serph91P/m3u-editor-for-emby/commit/07cdd3895a27af170d8d356ef932f028eba16766))\n* **livetv:** read preserved primaries through the plugin API ([876fc52](https://github.com/Serph91P/m3u-editor-for-emby/commit/876fc5276a981371e6e15a5ec73e3f403ede9644))\n* read optional enricher primary projection snapshots ([b6cf1cf](https://github.com/Serph91P/m3u-editor-for-emby/commit/b6cf1cfc612925e344275922551dc79a379ce648))\n\n### Bug Fixes\n\n* apply primary overlays only to matching guide records ([421fe1a](https://github.com/Serph91P/m3u-editor-for-emby/commit/421fe1a92925ffd4d048cc701b6c485a83a5c6c9))\n* discard snapshots with invalid guide artwork metadata ([a20870c](https://github.com/Serph91P/m3u-editor-for-emby/commit/a20870c16fafe8ede8c4b7fd27d05a0c6a972c6a))\n* include ongoing programme starts in primary query windows ([f9330f8](https://github.com/Serph91P/m3u-editor-for-emby/commit/f9330f863fa9cc5b8e17c5ee23acde23e2ec7151))\n* **livetv:** stop rate-limited projections that cannot finish ([54867ec](https://github.com/Serph91P/m3u-editor-for-emby/commit/54867ec2ada90e34d4c5d59125aa44528380ef81))\n* reject truncated primary snapshot metadata ([e0e342e](https://github.com/Serph91P/m3u-editor-for-emby/commit/e0e342e0f46c0920030ad5510891334d962c961f))\n* retain source icon evidence without selecting secondary artwork ([d949f87](https://github.com/Serph91P/m3u-editor-for-emby/commit/d949f87ccfafd3a0549b55916f3ebe07305f3613))",
+        "targetAbi": "4.8.0.0",
+        "sourceUrl": "https://github.com/Serph91P/m3u-editor-for-emby/releases/download/v1.8.0-beta.1/Emby.M3uEditor.Plugin.dll",
+        "checksum": "01aef0d8641decbd8e920cd05f61f47d",
+        "timestamp": "2026-12-19T15:40:49Z"
+      },
+      {
         "version": "1.7.3.1",
         "changelog": "## [1.7.3-beta.1](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.7.2...v1.7.3-beta.1) (2026-12-19)\n\n### Bug Fixes\n\n* **livetv:** count channels once and apply the m3u-editor stream limit ([e73978d](https://github.com/Serph91P/m3u-editor-for-emby/commit/e73978d9e6d3b52551e2aea09139bce7de27a18c))\n* **livetv:** handle only expected errors when reading the stream limit ([428d63c](https://github.com/Serph91P/m3u-editor-for-emby/commit/428d63cd0793993a6b46dfd8495ea1ec05d6b1ed))\n* **livetv:** [secure] the tuner slot when a transcode fails or ends ([4b1a17f](https://github.com/Serph91P/m3u-editor-for-emby/commit/4b1a17f84e11f3d42927cf64aad4636d43919014))",
         "targetAbi": "4.8.0.0",
