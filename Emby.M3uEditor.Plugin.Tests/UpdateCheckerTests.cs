@@ -221,6 +221,20 @@ namespace Emby.M3uEditor.Plugin.Tests
             Assert.False(result.UpdateAvailable);
         }
 
+        [Theory]
+        [InlineData("1.7.3", "v1.7.3", true, false, false)]
+        [InlineData("1.7.4-beta.1+abcdef", "v1.7.4-beta.1", true, false, false)]
+        [InlineData("1.7.2-beta.4", "v1.7.3", false, false, true)]
+        [InlineData("1.7.3", "v1.7.4-beta.1", false, false, false)]
+        [InlineData("1.7.3", "v1.7.4-beta.1", true, false, true)]
+        [InlineData("1.7.5-beta.1", "v1.7.3", false, false, false)]
+        [InlineData("1.7.4.0", "v1.7.4-beta.1", true, true, false)]
+        [InlineData("1.7.2.0", "v1.7.2-beta.7", true, true, true)]
+        public void SharedSequenceAndLegacyFallback(string running, string candidate, bool useBeta, bool unreliable, bool available)
+        {
+            Assert.Equal(available, UpdateChecker.CompareVersions(running, candidate, "", "", "", useBeta, unreliable).UpdateAvailable);
+        }
+
         // ---- SemVer pre-release tests ----
 
         [Fact]

@@ -38,6 +38,20 @@ namespace Emby.M3uEditor.Plugin.Tests
                 Assert.Equal(asm.GetName().Version?.ToString() ?? "0.0.0", helper);
             }
         }
+        [Theory]
+        [InlineData("1.7.3+abcdef", "1.7.3", true)]
+        [InlineData("1.7.2-beta.7+abcdef", "1.7.2-beta.7", true)]
+        [InlineData("1.7.4-beta.1", "1.7.4-beta.1", true)]
+        [InlineData("1.7.4.0+abcdef", "1.7.4.0", false)]
+        [InlineData("not-semver", "1.7.4.0", false)]
+        [InlineData(null, "1.7.4.0", false)]
+        public void ResolvesStampedAndLegacyBuildIdentity(string info, string expected, bool reliable)
+        {
+            var actual = PluginVersionHelper.Resolve(info, new System.Version(1, 7, 4, 0));
+            Assert.Equal(expected, actual.Version);
+            Assert.Equal(reliable, actual.Reliable);
+        }
+
         [Fact]
         public void HasInformationalVersion_ReflectsPresenceOfSemverInfo()
         {
