@@ -74,7 +74,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         public void LiveStream_ReportsOnlyTranscodesThatOpenedItThemselves()
         {
             var ended = new List<string>();
-            foreach (var (opened, closed) in new[] { (null, "play"), ("play", "play"), (null, "Recording_1"), (null, (string)null) })
+            foreach (var (opened, closed) in new (string, string)[] { (null, "play"), ("play", "play"), (null, "Recording_1"), (null, null) })
             {
                 using (var stream = new M3uEditorLiveStream(new MediaSourceInfo { Id = "xtream_live_1" }, "tuner", new HttpClient()))
                 {

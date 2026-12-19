@@ -8,16 +8,13 @@ namespace Emby.M3uEditor.Plugin.Service
     {
         public static string LimitReached(string culture, string tunerName, int limit)
         {
-            string text;
-            if (IsGerman(culture))
-                text = limit == 1
+            if (limit == 1)
+                return string.Format(CultureInfo.InvariantCulture, IsGerman(culture)
                     ? "{0}: Der einzige verfügbare Stream ist belegt. Bitte beende ihn oder schalte auf den Sender, der schon läuft."
-                    : "{0}: Alle {1} gleichzeitigen Streams sind belegt. Bitte beende einen anderen Stream oder schalte auf einen Sender, der schon läuft.";
-            else
-                text = limit == 1
-                    ? "{0}: The only available stream is in use. Stop it or switch to the channel that is already playing."
-                    : "{0}: All {1} simultaneous streams are in use. Stop another stream or switch to a channel that is already playing.";
-            return string.Format(CultureInfo.InvariantCulture, text, tunerName, limit);
+                    : "{0}: The only available stream is in use. Stop it or switch to the channel that is already playing.", tunerName);
+            return string.Format(CultureInfo.InvariantCulture, IsGerman(culture)
+                ? "{0}: Alle {1} gleichzeitigen Streams sind belegt. Bitte beende einen anderen Stream oder schalte auf einen Sender, der schon läuft."
+                : "{0}: All {1} simultaneous streams are in use. Stop another stream or switch to a channel that is already playing.", tunerName, limit);
         }
 
         public static string ChannelFailedHeader(string culture) =>

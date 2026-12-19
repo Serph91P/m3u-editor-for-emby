@@ -19,6 +19,7 @@ namespace Emby.M3uEditor.Plugin.Service
         private readonly Func<DateTimeOffset> _utcNow;
         private readonly Dictionary<string, Failures> _failures = new Dictionary<string, Failures>(StringComparer.Ordinal);
 
+        /// <summary>Creates a notifier that reports through <paramref name="notify"/>.</summary>
         /// <param name="notify">Receives the play session ID and the channel name, at most once per failing playback.</param>
         public ChannelFailureNotifier(Action<string, string> notify, Func<DateTimeOffset> utcNow = null)
         {
