@@ -41,6 +41,7 @@ namespace Emby.M3uEditor.Plugin.Client
             {
                 var result = new List<PreservedPrimaryEntry>();
                 var ids = streamIds.Distinct().ToArray();
+                var progress = new Progress { BatchesLeft = ((ids.Length + 99L) / 100) * ((stop - start - 1) / MaximumWindow + 1) };
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 using (var client = _httpClientFactory(10))
                 {
@@ -51,8 +52,10 @@ namespace Emby.M3uEditor.Plugin.Client
                         for (var from = start; from < stop;)
                         {
                             var to = from + Math.Min(MaximumWindow, stop - from);
-                            var entries = await FetchBatchAsync(client, config, batch, from, to, format, timeout.Token).ConfigureAwait(false);
+                            var entries = await FetchBatchAsync(client, config, batch, from, to, format, progress, timeout.Token).ConfigureAwait(false);
                             if (entries == null) return null;
+                            progress.BatchesDone++;
+                            progress.BatchesLeft--;
                             result.AddRange(entries);
                             from = to;
                         }
@@ -71,7 +74,7 @@ namespace Emby.M3uEditor.Plugin.Client
         }
 
         private static async Task<List<PreservedPrimaryEntry>> FetchBatchAsync(HttpClient client,
-            PluginConfiguration config, int[] ids, long start, long stop, string format, CancellationToken token)
+            PluginConfiguration config, int[] ids, long start, long stop, string format, Progress progress, CancellationToken token)
         {
             var entries = new List<PreservedPrimaryEntry>();
             var seenEntries = new HashSet<string>(StringComparer.Ordinal);
@@ -84,11 +87,14 @@ namespace Emby.M3uEditor.Plugin.Client
                 // m3u-editor accepts lists only as strings.
                 var payload = new { stream_ids = ids.Select(id => id.ToString(CultureInfo.InvariantCulture)),
                     start_timestamp = start, stop_timestamp = stop, format, cursor };
-                var json = JsonSerializer.SerializeToUtf8Bytes(new { payload });
+                // Basic authentication cannot carry a username with a colon; m3u-editor then reads the body.
+                var basic = config.Username?.Contains(":") != true;
+                var json = basic ? JsonSerializer.SerializeToUtf8Bytes(new { payload })
+                    : JsonSerializer.SerializeToUtf8Bytes(new { username = config.Username, password = config.Password, payload });
                 if (json.Length > 128 * 1024) return null;
                 using (var request = new HttpRequestMessage(HttpMethod.Post, config.BaseUrl + Path))
                 {
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+                    if (basic) request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
                         Convert.ToBase64String(Encoding.UTF8.GetBytes(config.Username + ":" + config.Password)));
                     request.Content = new ByteArrayContent(json);
                     request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
@@ -98,10 +104,13 @@ namespace Emby.M3uEditor.Plugin.Client
                         if ((int)response.StatusCode == 429 && response.Headers.RetryAfter?.Delta is TimeSpan wait
                             && wait <= MaximumRetryWait && retries++ < MaximumRetries)
                         {
+                            // Do not hold up the guide for a projection that cannot finish in time.
+                            if (progress.CannotFinish(total < 0 ? 1 : (total - entries.Count + 255) / 256)) return null;
                             await Task.Delay(wait, token).ConfigureAwait(false);
                             continue;
                         }
                         if (!response.IsSuccessStatusCode) return null;
+                        progress.Requests++;
                         if (response.Content.Headers.ContentLength > MaximumPageBytes) return null;
                         using (var body = new LimitedResponseStream(await response.Content.ReadAsStreamAsync().ConfigureAwait(false), MaximumPageBytes))
                         using (var doc = await JsonDocument.ParseAsync(body, cancellationToken: token).ConfigureAwait(false))
@@ -146,6 +155,18 @@ namespace Emby.M3uEditor.Plugin.Client
                 if (cursor == null) break;
             }
             return entries.Count == total ? entries : null;
+        }
+
+        private sealed class Progress
+        {
+            internal long Requests, BatchesDone, BatchesLeft;
+
+            // The overall time limit leaves room for at most two more rate limit windows after the first one.
+            internal bool CannotFinish(long pagesLeftInBatch)
+            {
+                var pagesPerBatch = BatchesDone == 0 ? 1 : Math.Max(1, Requests / (BatchesDone + 1));
+                return Requests > 0 && pagesLeftInBatch + (BatchesLeft - 1) * pagesPerBatch > 2 * Requests;
+            }
         }
 
         private static bool ValidGuide(PreservedPrimaryGuide guide)

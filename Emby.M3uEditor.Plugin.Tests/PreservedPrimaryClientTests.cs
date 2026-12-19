@@ -86,16 +86,49 @@ namespace Emby.M3uEditor.Plugin.Tests
             Assert.Equal(retryAfter == 0 ? Math.Min(limited + 1, 3) : 1, handler.Requests);
         }
 
+        [Theory]
+        [InlineData(2, true)]
+        [InlineData(1000, false)]
+        public async Task RateLimitDuringPagingGivesUpOnlyWhenTheRestCannotFinish(int total, bool succeeds)
+        {
+            var handler = new RateLimitHandler(1, 0) { FirstPage = Page(total, "[" + Entry() + "]", new string('a', 64)),
+                LastPage = Page(total, "[" + Entry(start: 101) + "]") };
+            var result = await new PreservedPrimaryClient(_ => new HttpClient(handler)).FetchAsync(Config(), new[] {1}, 100, 300, "json", CancellationToken.None);
+            if (succeeds) Assert.Equal(2, result.Count); else Assert.Null(result);
+            Assert.Equal(succeeds ? 3 : 2, handler.Requests);
+        }
+
+        [Fact]
+        public async Task UsernameWithColonIsSentInTheBody()
+        {
+            var handler = new FakeHttpHandler();
+            handler.RespondWith("/api/plugins/epg-enricher/preserved_primary_v1", Page(1, "[" + Entry() + "]"));
+            var config = Config();
+            config.Username = "synthetic:user";
+            Assert.Single(await Client(handler).FetchAsync(config, new[] {1}, 100, 300, "json", CancellationToken.None));
+            using var body = JsonDocument.Parse(Assert.Single(handler.ReceivedBodies));
+            Assert.Equal("synthetic:user", body.RootElement.GetProperty("username").GetString());
+            Assert.Equal("synthetic&password", body.RootElement.GetProperty("password").GetString());
+            Assert.DoesNotContain("synthetic", Assert.Single(handler.ReceivedUrls));
+        }
+
         private sealed class RateLimitHandler(int limited, int? retryAfter) : HttpMessageHandler
         {
             internal int Requests;
+            internal string FirstPage, LastPage;
+
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             {
-                if (++Requests > limited) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Page(1, "[" + Entry() + "]")) });
+                Requests++;
+                if (FirstPage != null && Requests == 1) return Ok(FirstPage);
+                if (Requests > limited + (FirstPage == null ? 0 : 1)) return Ok(LastPage ?? Page(1, "[" + Entry() + "]"));
                 var response = new HttpResponseMessage((HttpStatusCode)429) { Content = new StringContent("{}") };
                 if (retryAfter.HasValue) response.Headers.TryAddWithoutValidation("Retry-After", retryAfter.Value.ToString());
                 return Task.FromResult(response);
             }
+
+            private static Task<HttpResponseMessage> Ok(string body) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
 
         [Theory]
