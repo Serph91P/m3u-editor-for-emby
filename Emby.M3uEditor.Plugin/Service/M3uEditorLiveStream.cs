@@ -132,8 +132,12 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
+        // Called with the play session or output path when a transcode that opened this stream itself ends.
+        internal Action<M3uEditorLiveStream, string> TranscodeEnded { get; set; }
+
         public void RemoveConsumer(string consumerId)
         {
+            var transcodeEnded = false;
             lock (_consumerLock)
             {
                 var recording = consumerId != null && consumerId.Length > "Recording_".Length &&
@@ -144,13 +148,17 @@ namespace Emby.M3uEditor.Plugin.Service
                 // once, and never release a named owner. Outside DVR it must be the only registration.
                 if (!removed && !string.IsNullOrEmpty(consumerId) && !_releasedConsumers.Contains(consumerId) &&
                     (recording || _consumers.Count == 1))
+                {
                     removed = _consumers.Remove(null);
+                    transcodeEnded = removed && !recording;
+                }
                 if (removed)
                 {
                     if (!string.IsNullOrEmpty(consumerId)) _releasedConsumers.Add(consumerId);
                     if (_consumerCount > 0) _consumerCount--;
                 }
             }
+            if (transcodeEnded) TranscodeEnded?.Invoke(this, consumerId);
         }
 
         private interface IConsumerCallbacks

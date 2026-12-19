@@ -99,7 +99,10 @@ namespace Emby.RuntimeCompatibility
                     Open("47");
                     Require(false, "Fourth distinct channel was admitted at limit three");
                 }
-                catch (Exception ex) when (ex.GetBaseException().GetType().Name == "LiveTvConflictException") { }
+                catch (Exception ex) when (ex.GetBaseException().GetType().Name == "LiveTvConflictException")
+                {
+                    Require(ex.GetBaseException().Message.Contains("All 3 simultaneous streams"), "Rejection does not name the applied limit");
+                }
                 Open("45");
                 Console.WriteLine("ITunerHost admission: repeated opens share a slot, fourth distinct channel rejected.");
             }
