@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -15,6 +18,11 @@ namespace Emby.M3uEditor.Plugin.Client
     {
         private const int MaximumPageBytes = 512 * 1024;
         private const long MaximumWindow = 14 * 86400;
+        private const int MaximumRetries = 2;
+        private static readonly TimeSpan MaximumRetryWait = TimeSpan.FromSeconds(60);
+        private const string PluginId = "epg-enricher";
+        private const string Endpoint = "preserved_primary_v1";
+        private const string Path = "/api/plugins/" + PluginId + "/" + Endpoint;
         private readonly Func<int, HttpClient> _httpClientFactory;
 
         internal PreservedPrimaryClient(Func<int, HttpClient> httpClientFactory)
@@ -70,18 +78,29 @@ namespace Emby.M3uEditor.Plugin.Client
             var cursors = new HashSet<string>(StringComparer.Ordinal);
             string cursor = null, snapshot = null;
             var total = -1;
-            do
+            var retries = 0;
+            while (true)
             {
-                var payload = JsonSerializer.Serialize(new { stream_ids = ids, start_timestamp = start,
-                    stop_timestamp = stop, format, cursor });
-                using (var request = new HttpRequestMessage(HttpMethod.Post, config.BaseUrl + "/player_api.php"))
+                // m3u-editor accepts lists only as strings.
+                var payload = new { stream_ids = ids.Select(id => id.ToString(CultureInfo.InvariantCulture)),
+                    start_timestamp = start, stop_timestamp = stop, format, cursor };
+                var json = JsonSerializer.SerializeToUtf8Bytes(new { payload });
+                if (json.Length > 128 * 1024) return null;
+                using (var request = new HttpRequestMessage(HttpMethod.Post, config.BaseUrl + Path))
                 {
-                    request.Content = new FormUrlEncodedContent(new Dictionary<string, string> {
-                        ["username"] = config.Username ?? string.Empty, ["password"] = config.Password ?? string.Empty,
-                        ["action"] = "plugin_query", ["plugin_id"] = "epg-enricher", ["query"] = "preserved_primary_v1", ["payload"] = payload });
-                    if ((await request.Content.ReadAsByteArrayAsync().ConfigureAwait(false)).Length > 128 * 1024) return null;
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+                        Convert.ToBase64String(Encoding.UTF8.GetBytes(config.Username + ":" + config.Password)));
+                    request.Content = new ByteArrayContent(json);
+                    request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                     using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
                     {
+                        // The host allows 120 requests per minute, fewer than a large guide needs.
+                        if ((int)response.StatusCode == 429 && response.Headers.RetryAfter?.Delta is TimeSpan wait
+                            && wait <= MaximumRetryWait && retries++ < MaximumRetries)
+                        {
+                            await Task.Delay(wait, token).ConfigureAwait(false);
+                            continue;
+                        }
                         if (!response.IsSuccessStatusCode) return null;
                         if (response.Content.Headers.ContentLength > MaximumPageBytes) return null;
                         using (var body = new LimitedResponseStream(await response.Content.ReadAsStreamAsync().ConfigureAwait(false), MaximumPageBytes))
@@ -104,7 +123,7 @@ namespace Emby.M3uEditor.Plugin.Client
                             }
                             var envelope = JsonSerializer.Deserialize<PreservedPrimaryProjection>(root.GetRawText());
                             var page = envelope.Data;
-                            if (envelope.ApiVersion != 1 || envelope.PluginId != "epg-enricher" || envelope.Query != "preserved_primary_v1"
+                            if (envelope.ApiVersion != 1 || envelope.PluginId != PluginId || envelope.Endpoint != Endpoint
                                 || page == null || string.IsNullOrEmpty(page.SnapshotId) || page.Entries == null || page.Entries.Count > 256) return null;
                             if (total < 0) { total = pageTotal; snapshot = page.SnapshotId; }
                             if (pageTotal != total || snapshot != page.SnapshotId) return null;
@@ -124,7 +143,8 @@ namespace Emby.M3uEditor.Plugin.Client
                         }
                     }
                 }
-            } while (cursor != null);
+                if (cursor == null) break;
+            }
             return entries.Count == total ? entries : null;
         }
 

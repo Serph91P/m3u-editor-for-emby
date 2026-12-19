@@ -202,8 +202,8 @@ namespace Emby.M3uEditor.Plugin.Tests
                 string body;
                 if(request.Method==HttpMethod.Post)
                 {
-                    using var payload=JsonDocument.Parse(PreservedPrimaryClientTests.ParseForm(await request.Content.ReadAsStringAsync())["payload"]);
-                    QueryPayloads.Add(payload.RootElement.Clone());
+                    var payload=PreservedPrimaryClientTests.ParsePayload(await request.Content.ReadAsStringAsync());
+                    QueryPayloads.Add(payload);
                     var count=Interlocked.Increment(ref QueryRequests);
                     if(Block && count==BlockAt) { Entered.TrySetResult(true); await Release.Task.WaitAsync(token); }
                     if(Status!=200) return new HttpResponseMessage((HttpStatusCode)Status) { Content=new StringContent("{}") };
@@ -218,8 +218,8 @@ namespace Emby.M3uEditor.Plugin.Tests
                         using var row = JsonDocument.Parse(raw);
                         var start = row.RootElement.GetProperty("start_timestamp").GetInt64();
                         // Confirmed producer c595a39 filters starts, not programme overlap.
-                        return start >= payload.RootElement.GetProperty("start_timestamp").GetInt64()
-                            && start < payload.RootElement.GetProperty("stop_timestamp").GetInt64();
+                        return start >= payload.GetProperty("start_timestamp").GetInt64()
+                            && start < payload.GetProperty("stop_timestamp").GetInt64();
                     }).ToArray();
                     body=Incomplete ? PreservedPrimaryClientTests.Page(Large ? 257 : 2,"["+page+"]",new string('a',64),count==1 ? "snapshot" : "changed") : PreservedPrimaryClientTests.Page(matching.Length,"["+string.Join(",",matching)+"]");
                 }

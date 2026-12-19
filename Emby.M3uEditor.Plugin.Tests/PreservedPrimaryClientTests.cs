@@ -14,28 +14,28 @@ namespace Emby.M3uEditor.Plugin.Tests
     public class PreservedPrimaryClientTests
     {
         internal static string Page(int total = 0, string entries = "[]", string cursor = null, string snapshot = "snapshot") =>
-            JsonSerializer.Serialize(new { api_version = 1, plugin_id = "epg-enricher", query = "preserved_primary_v1", data = new { snapshot_id = snapshot, total, next_cursor = cursor, entries = JsonSerializer.Deserialize<JsonElement>(entries) } });
+            JsonSerializer.Serialize(new { api_version = 1, plugin_id = "epg-enricher", endpoint = "preserved_primary_v1", data = new { snapshot_id = snapshot, total, next_cursor = cursor, entries = JsonSerializer.Deserialize<JsonElement>(entries) } });
         internal static string Entry(int stream = 1, long start = 100, long stop = 200) =>
             JsonSerializer.Serialize(new { stream_id = stream, start_timestamp = start, stop_timestamp = stop, title = "Synthetic", subtitle = default(string), guide = new { primary_icon_url = default(string), poster_url = default(string), poster_width = 0, poster_height = 0, backdrop_url = default(string), still_url = default(string), still_width = 0, still_height = 0 }, primary = new { url = "https://example.invalid/primary.jpg", width = 0, height = 0 } });
         internal static PluginConfiguration Config() => new PluginConfiguration { BaseUrl = "https://editor.example.invalid", Username = "synthetic+user", Password = "synthetic&password" };
         private static PreservedPrimaryClient Client(FakeHttpHandler handler) => new PreservedPrimaryClient(_ => new HttpClient(handler, false));
 
         [Fact]
-        public async Task CompletePagesUseBodyOnlyCredentialsAndStableScope()
+        public async Task CompletePagesKeepCredentialsOutOfUrlAndBody()
         {
             var handler = new FakeHttpHandler();
-            handler.RespondWithSequence("/player_api.php", new[] { Page(2, "[" + Entry() + "]", new string('a', 64)), Page(2, "[" + Entry(start: 200, stop: 300) + "]") });
+            handler.RespondWithSequence("/api/plugins/epg-enricher/preserved_primary_v1", new[] { Page(2, "[" + Entry() + "]", new string('a', 64)), Page(2, "[" + Entry(start: 200, stop: 300) + "]") });
             var result = await Client(handler).FetchAsync(Config(), new[] { 1 }, 100, 300, "json", CancellationToken.None);
             Assert.Equal(2, result.Count);
-            Assert.All(handler.ReceivedUrls, u => Assert.Equal("https://editor.example.invalid/player_api.php", u));
-            var forms = handler.ReceivedBodies.Select(ParseForm).ToArray();
-            Assert.All(forms, f => { Assert.Equal("synthetic+user", f["username"]); Assert.Equal("synthetic&password", f["password"]); Assert.Equal("plugin_query", f["action"]); Assert.Equal("epg-enricher", f["plugin_id"]); Assert.Equal("preserved_primary_v1", f["query"]); });
-            Assert.Contains(new string('a',64), forms[1]["payload"]);
+            Assert.All(handler.ReceivedUrls, u => Assert.Equal("https://editor.example.invalid/api/plugins/epg-enricher/preserved_primary_v1", u));
+            Assert.All(handler.ReceivedBodies, b => { Assert.DoesNotContain("synthetic+user", b); Assert.DoesNotContain("password", b); });
+            Assert.Equal(new string('a',64), ParsePayload(handler.ReceivedBodies[1]).GetProperty("cursor").GetString());
+            Assert.Equal("1", ParsePayload(handler.ReceivedBodies[0]).GetProperty("stream_ids")[0].GetString());
             handler.AssertNoUnhandledRequests();
         }
 
         [Theory]
-        [InlineData("version")][InlineData("plugin")][InlineData("query")][InlineData("json")]
+        [InlineData("version")][InlineData("plugin")][InlineData("endpoint")][InlineData("json")]
         [InlineData("oversize")][InlineData("count")][InlineData("missing")][InlineData("scope")][InlineData("duplicate")]
         [InlineData("snapshot")][InlineData("total")][InlineData("repeat")][InlineData("empty-progress")][InlineData("257")]
         public async Task InvalidSnapshotIsEntirelyDiscarded(string mode)
@@ -47,11 +47,11 @@ namespace Emby.M3uEditor.Plugin.Tests
             {
                 case "version": first = first.Replace("\"api_version\":1", "\"api_version\":2"); break;
                 case "plugin": first = first.Replace("epg-enricher", "other"); break;
-                case "query": first = first.Replace("preserved_primary_v1", "other"); break;
+                case "endpoint": first = first.Replace("preserved_primary_v1", "other"); break;
                 case "json": first = "{"; break;
                 case "oversize": first += new string(' ', 524289); break;
                 case "count": first = Page(2, "["+Entry()+"]"); break;
-                case "missing": first = "{\"api_version\":1,\"plugin_id\":\"epg-enricher\",\"query\":\"preserved_primary_v1\",\"data\":{\"snapshot_id\":\"s\"}}"; break;
+                case "missing": first = "{\"api_version\":1,\"plugin_id\":\"epg-enricher\",\"endpoint\":\"preserved_primary_v1\",\"data\":{\"snapshot_id\":\"s\"}}"; break;
                 case "scope": first = Page(1, "["+Entry(2)+"]"); break;
                 case "duplicate": first = Page(2, "["+Entry()+","+Entry()+"]"); break;
                 case "257": first = Page(257, "["+string.Join(",", Enumerable.Range(0,257).Select(i => Entry(start:100+i, stop:101+i)))+"]"); break;
@@ -60,7 +60,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                     first = Page(2, "["+Entry()+"]", new string('a',64));
                     second = Page(mode == "total" ? 3 : 2, "["+Entry(start:200,stop:300)+"]", mode == "repeat" ? new string('a',64) : null, mode == "snapshot" ? "changed" : "snapshot"); break;
             }
-            handler.RespondWithSequence("/player_api.php", new[] { first, second });
+            handler.RespondWithSequence("/api/plugins/epg-enricher/preserved_primary_v1", new[] { first, second });
             Assert.Null(await Client(handler).FetchAsync(Config(), new[] { 1 }, 100, 1000, "json", CancellationToken.None));
         }
 
@@ -68,8 +68,34 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData(403)][InlineData(404)][InlineData(429)][InlineData(500)][InlineData(503)]
         public async Task OptionalHttpFailureReturnsNoProjection(int status)
         {
-            var handler = new FakeHttpHandler(); handler.RespondWith("player_api.php", "{}", (HttpStatusCode)status);
+            var handler = new FakeHttpHandler(); handler.RespondWith("/api/plugins/epg-enricher/preserved_primary_v1", "{}", (HttpStatusCode)status);
             Assert.Null(await Client(handler).FetchAsync(Config(), new[] {1}, 100, 300, "json", CancellationToken.None));
+        }
+
+        [Theory]
+        [InlineData(1, 0, true)]
+        [InlineData(2, 0, true)]
+        [InlineData(3, 0, false)]
+        [InlineData(1, 61, false)]
+        [InlineData(1, null, false)]
+        public async Task RateLimitIsRetriedOnlyAsTheServerAsksAndOnlyTwice(int limited, int? retryAfter, bool succeeds)
+        {
+            var handler = new RateLimitHandler(limited, retryAfter);
+            var result = await new PreservedPrimaryClient(_ => new HttpClient(handler)).FetchAsync(Config(), new[] {1}, 100, 300, "json", CancellationToken.None);
+            if (succeeds) Assert.Single(result); else Assert.Null(result);
+            Assert.Equal(retryAfter == 0 ? Math.Min(limited + 1, 3) : 1, handler.Requests);
+        }
+
+        private sealed class RateLimitHandler(int limited, int? retryAfter) : HttpMessageHandler
+        {
+            internal int Requests;
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                if (++Requests > limited) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Page(1, "[" + Entry() + "]")) });
+                var response = new HttpResponseMessage((HttpStatusCode)429) { Content = new StringContent("{}") };
+                if (retryAfter.HasValue) response.Headers.TryAddWithoutValidation("Retry-After", retryAfter.Value.ToString());
+                return Task.FromResult(response);
+            }
         }
 
         [Theory]
@@ -82,7 +108,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var entry=System.Text.Json.Nodes.JsonNode.Parse(Entry()); var parts=field.Split('.');
             if(parts.Length==1) entry.AsObject().Remove(field);
             else entry[parts[0]].AsObject().Remove(parts[1]);
-            var handler=new FakeHttpHandler(); handler.RespondWith("player_api.php",Page(1,"["+entry.ToJsonString()+"]"));
+            var handler=new FakeHttpHandler(); handler.RespondWith("/api/plugins/epg-enricher/preserved_primary_v1",Page(1,"["+entry.ToJsonString()+"]"));
             Assert.Null(await Client(handler).FetchAsync(Config(),new[]{1},100,300,"json",CancellationToken.None));
         }
 
@@ -94,27 +120,27 @@ namespace Emby.M3uEditor.Plugin.Tests
         {
             var entry=System.Text.Json.Nodes.JsonNode.Parse(Entry(start:200,stop:300));
             entry["guide"][field]=System.Text.Json.Nodes.JsonValue.Create(value);
-            var handler=new FakeHttpHandler(); handler.RespondWith("player_api.php",Page(2,"["+Entry()+","+entry.ToJsonString()+"]"));
+            var handler=new FakeHttpHandler(); handler.RespondWith("/api/plugins/epg-enricher/preserved_primary_v1",Page(2,"["+Entry()+","+entry.ToJsonString()+"]"));
             Assert.Null(await Client(handler).FetchAsync(Config(),new[]{1},100,300,"json",CancellationToken.None));
         }
 
         [Fact]
         public async Task EmptyCompleteSnapshotIsValid()
         {
-            var handler = new FakeHttpHandler(); handler.RespondWith("player_api.php", Page());
+            var handler = new FakeHttpHandler(); handler.RespondWith("/api/plugins/epg-enricher/preserved_primary_v1", Page());
             Assert.Empty(await Client(handler).FetchAsync(Config(), new[] {1}, 100, 300, "xmltv", CancellationToken.None));
         }
 
         [Fact]
         public async Task BatchesAreDisjointAndDoNotTruncateStreamsOrDays()
         {
-            var handler = new FakeHttpHandler(); handler.RespondWithSequence("player_api.php", Enumerable.Repeat(Page(),4));
+            var handler = new FakeHttpHandler(); handler.RespondWithSequence("/api/plugins/epg-enricher/preserved_primary_v1", Enumerable.Repeat(Page(),4));
             Assert.Empty(await Client(handler).FetchAsync(Config(), Enumerable.Range(1,101).ToArray(), 100, 100+15*86400, "xmltv", CancellationToken.None));
-            var payloads = handler.ReceivedBodies.Select(b => JsonDocument.Parse(ParseForm(b)["payload"])).ToArray();
+            var payloads = handler.ReceivedBodies.Select(b => ParsePayload(b)).ToArray();
             Assert.Equal(4,payloads.Length);
-            Assert.Equal(new[] {100,100,1,1},payloads.Select(p => p.RootElement.GetProperty("stream_ids").GetArrayLength()));
-            Assert.All(payloads, p => Assert.InRange(p.RootElement.GetProperty("stop_timestamp").GetInt64()-p.RootElement.GetProperty("start_timestamp").GetInt64(),1,14*86400));
-            Assert.Equal(100+15*86400,payloads[1].RootElement.GetProperty("stop_timestamp").GetInt64());
+            Assert.Equal(new[] {100,100,1,1},payloads.Select(p => p.GetProperty("stream_ids").GetArrayLength()));
+            Assert.All(payloads, p => Assert.InRange(p.GetProperty("stop_timestamp").GetInt64()-p.GetProperty("start_timestamp").GetInt64(),1,14*86400));
+            Assert.Equal(100+15*86400,payloads[1].GetProperty("stop_timestamp").GetInt64());
         }
 
         [Fact]
@@ -124,7 +150,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             foreach(var fail in new[]{false,true})
             {
                 var handler=new FakeHttpHandler();
-                handler.RespondWithSequence("player_api.php",new[]{Page(257,first,new string('a',64)),Page(257,"["+Entry(start:356,stop:357)+"]"),Page(),Page(),fail ? "{}" : Page()});
+                handler.RespondWithSequence("/api/plugins/epg-enricher/preserved_primary_v1",new[]{Page(257,first,new string('a',64)),Page(257,"["+Entry(start:356,stop:357)+"]"),Page(),Page(),fail ? "{}" : Page()});
                 var result=await Client(handler).FetchAsync(Config(),Enumerable.Range(1,101).ToArray(),100,100+15*86400,"xmltv",CancellationToken.None);
                 if(fail) Assert.Null(result); else Assert.Equal(257,result.Count);
                 Assert.Equal(5,handler.ReceivedBodies.Count);
@@ -157,7 +183,9 @@ namespace Emby.M3uEditor.Plugin.Tests
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
             {
                 Assert.Equal(HttpMethod.Post,request.Method);
-                Assert.Equal("application/x-www-form-urlencoded",request.Content.Headers.ContentType.MediaType);
+                Assert.Equal("application/json",request.Content.Headers.ContentType.MediaType);
+                Assert.Equal("Basic",request.Headers.Authorization.Scheme);
+                Assert.Equal("synthetic+user:synthetic&password",System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(request.Headers.Authorization.Parameter)));
                 return Task.FromResult(response);
             }
         }
@@ -176,6 +204,6 @@ namespace Emby.M3uEditor.Plugin.Tests
                 throw new TaskCanceledException();
             }
         }
-        internal static System.Collections.Generic.Dictionary<string,string> ParseForm(string body) => body.Split('&').Select(p=>p.Split('=',2)).ToDictionary(p=>Uri.UnescapeDataString(p[0]),p=>Uri.UnescapeDataString(p[1].Replace('+',' ')));
+        internal static JsonElement ParsePayload(string body) => JsonDocument.Parse(body).RootElement.GetProperty("payload").Clone();
     }
 }

@@ -29,7 +29,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "0895ecf05de467de2bb97dcd1d9bf0ddb16f93e7ebe2948c5933b07dbbb2c7d1",
         "total": 1,
@@ -63,7 +63,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "35b180bb086965ab7083fe3773e9f9fd721414deab80c67ee3d5cfe3dea553dc",
         "total": 1,
@@ -125,7 +125,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "0e65a2a99bec801fc4f0798952971e82b41f034e1359f91f0b41daeb4113102f",
         "total": 1,
@@ -159,7 +159,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "e2ae58eb84f53294b794117bab434812c0102968c58066f1b07fd8f0263c1550",
         "total": 1,
@@ -221,7 +221,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "284ae30dade5c00333333246fb4cff940af05639220b90c45a1797993e920b64",
         "total": 1,
@@ -255,7 +255,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "3893988ec4429e34fe17946ea093e6cdabc9ae3ffc7ddd0eef90418ed155b113",
         "total": 1,
@@ -317,7 +317,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "b07d208ce2ea8a2482d07df03be06fa290bf5eba681fb085fbb69e5977f438fa",
         "total": 1,
@@ -351,7 +351,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "4b6413761da5416c60c8b4e5b4e7f061346064eb15cf0f69a29302752a5711a1",
         "total": 1,
@@ -413,7 +413,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "442f2e514425b551a8785c31487478a0a85d25a613d7671169552da6b24c8b10",
         "total": 1,
@@ -447,7 +447,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "235ff8806a10a18471d3ae486eec85c93002ee2eb5dd6a37053d2eb462dd8f50",
         "total": 1,
@@ -509,7 +509,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "aff08a52aae4554c3b3776271b884c8cc81717405aa30769012ae8b158547256",
         "total": 1,
@@ -543,7 +543,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "4f97f8a76c8ad2c432510d8f0b553de9fb315ad321206965eb2643b4d7c6fea6",
         "total": 1,
@@ -605,7 +605,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "44fa7649328ac4f59bf78151a70658a393dabe582deb1da2c44161aed1d058b4",
         "total": 1,
@@ -639,7 +639,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "d19e1052a1e15b79b429ec769d977ba04bebff0b9329736462c4fadb6bed1ef1",
         "total": 1,
@@ -701,7 +701,7 @@
     "xmltv_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "9a2b4a0eb6ff1b4b7c34db01f5eeb1a8e33e3f3dc46eabc7363d9e28a31a9cf8",
         "total": 1,
@@ -735,7 +735,7 @@
     "json_query": {
       "api_version": 1,
       "plugin_id": "epg-enricher",
-      "query": "preserved_primary_v1",
+      "endpoint": "preserved_primary_v1",
       "data": {
         "snapshot_id": "b877b0a775286a1fea81bbe88078c341cb84a93982bd7e146cd8b74b0f56c118",
         "total": 1,

@@ -7,7 +7,7 @@ namespace Emby.M3uEditor.Plugin.Client.Models
     {
         [JsonPropertyName("api_version")] public int ApiVersion { get; set; }
         [JsonPropertyName("plugin_id")] public string PluginId { get; set; }
-        [JsonPropertyName("query")] public string Query { get; set; }
+        [JsonPropertyName("endpoint")] public string Endpoint { get; set; }
         [JsonPropertyName("data")] public PreservedPrimaryPage Data { get; set; }
     }
 

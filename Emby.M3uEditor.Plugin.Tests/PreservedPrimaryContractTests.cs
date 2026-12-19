@@ -36,7 +36,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             Assert.Null(program.PreservedPrimaryUrl);
             var normal=M3uEditorTunerHost.BuildProgramInfo(program,1,"channel","Synthetic Harbour","");
             Assert.Equal("https://example.invalid/poster.jpg",normal.ImageUrl);
-            var handler=new FakeHttpHandler(); handler.RespondWith("player_api.php",PreservedPrimaryClientTests.Page(1,root.GetProperty(format+"_projection").GetRawText()));
+            var handler=new FakeHttpHandler(); handler.RespondWith("/api/plugins/epg-enricher/preserved_primary_v1",PreservedPrimaryClientTests.Page(1,root.GetProperty(format+"_projection").GetRawText()));
             var entries=await new PreservedPrimaryClient(_=>new HttpClient(handler,false)).FetchAsync(PreservedPrimaryClientTests.Config(),new[]{1},1893499200,1893502800,format,CancellationToken.None);
             var copy=Assert.Single(PreservedPrimaryOverlay.Apply(new[]{program},1,entries,format));
             var info=M3uEditorTunerHost.BuildProgramInfo(copy,1,"channel",format=="xmltv" ? copy.Title : LiveTvService.DecodeBase64(copy.Title),"");
@@ -61,7 +61,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var proxy=root.GetProperty("proxy").GetBoolean();
             var prefix=proxy ? "http://localhost:36400/logo-proxy/" : "https://example.invalid/";
             var expectedPrimary=proxy ? prefix+"aHR0cHM6Ly9leGFtcGxlLmludmFsaWQvcHJpbWFyeS5qcGc/primary.jpg" : prefix+"primary.jpg";
-            var handler=new FakeHttpHandler(); handler.RespondWith("player_api.php",root.GetProperty(format+"_query").GetRawText());
+            var handler=new FakeHttpHandler(); handler.RespondWith("/api/plugins/epg-enricher/preserved_primary_v1",root.GetProperty(format+"_query").GetRawText());
             var id=root.GetProperty("stream_id").GetInt32();
             var entries=await new PreservedPrimaryClient(_=>new HttpClient(handler,false)).FetchAsync(PreservedPrimaryClientTests.Config(),new[]{id},expectedStart,expectedStart+3600,format,CancellationToken.None);
             var copy=Assert.Single(PreservedPrimaryOverlay.Apply(new[]{p},id,entries,format));
