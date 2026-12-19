@@ -25,7 +25,7 @@ namespace Emby.M3uEditor.Plugin.Service
         private bool _needsReconnect;
         private readonly object _consumerLock = new object();
         private readonly List<string> _consumers = new List<string>();
-        private readonly HashSet<string> _releasedRecordingConsumers = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _releasedConsumers = new HashSet<string>(StringComparer.Ordinal);
         private int _consumerCount;
         private SessionInfo _playbackSession;
         private string _playbackConsumerId;
@@ -110,6 +110,7 @@ namespace Emby.M3uEditor.Plugin.Service
             UniqueId = Guid.NewGuid().ToString("N");
             TunerHostId = tunerHostId;
             OriginalStreamId = mediaSource.Id;
+            SourceId = mediaSource.Id;
             // Emby derives the registry key from MediaSource.Id, not UniqueId.
             mediaSource.Id = UniqueId;
             DateOpened = DateTimeOffset.UtcNow;
@@ -131,23 +132,33 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
+        // Called with the play session or output path when a transcode that opened this stream itself ends.
+        internal Action<M3uEditorLiveStream, string> TranscodeEnded { get; set; }
+
         public void RemoveConsumer(string consumerId)
         {
+            var transcodeEnded = false;
             lock (_consumerLock)
             {
                 var recording = consumerId != null && consumerId.Length > "Recording_".Length &&
                     consumerId.StartsWith("Recording_", StringComparison.Ordinal);
                 var removed = _consumers.Remove(consumerId);
-                // Emby 4.10 DVR opens with null PlaySessionId but closes with Recording_<id>.
-                // Honor that native close once, without releasing any named playback/recording owner.
-                if (!removed && recording && !_releasedRecordingConsumers.Contains(consumerId))
+                // Emby's DVR and transcoder open with a null PlaySessionId but close with their own ID
+                // (Recording_<id>, or the play session or output path of the transcode). Honor such a close
+                // once, and never release a named owner. Outside DVR it must be the only registration.
+                if (!removed && !string.IsNullOrEmpty(consumerId) && !_releasedConsumers.Contains(consumerId) &&
+                    (recording || _consumers.Count == 1))
+                {
                     removed = _consumers.Remove(null);
+                    transcodeEnded = removed && !recording;
+                }
                 if (removed)
                 {
-                    if (recording) _releasedRecordingConsumers.Add(consumerId);
+                    if (!string.IsNullOrEmpty(consumerId)) _releasedConsumers.Add(consumerId);
                     if (_consumerCount > 0) _consumerCount--;
                 }
             }
+            if (transcodeEnded) TranscodeEnded?.Invoke(this, consumerId);
         }
 
         private interface IConsumerCallbacks
@@ -157,6 +168,8 @@ namespace Emby.M3uEditor.Plugin.Service
         }
 
         public string OriginalStreamId { get; set; }
+        // Emby may overwrite OriginalStreamId, including with null for recordings.
+        internal string SourceId { get; }
         public string TunerHostId { get; }
         public bool EnableStreamSharing => false;
         public MediaSourceInfo MediaSource { get; set; }

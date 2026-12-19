@@ -44,8 +44,8 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            var sessionProxy = (LifecycleProxy)(object)sessions;
-            var userProxy = (LifecycleProxy)(object)users;
+            var sessionProxy = (LifecycleProxy)sessions;
+            var userProxy = (LifecycleProxy)users;
             var clientCreated = false;
             using (var entryPoint = new ManagedPlaybackCacheEntryPoint(sessions, users, library, () => null, () => new HttpClient(new HttpClientHandler(), true), () => DateTime.UtcNow, client => { clientCreated = true; return new M3uEditorClient(client, (host, cancellationToken) => Task.FromResult(new IPAddress[0])); }))
             {
@@ -170,7 +170,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData("whole_season", 1)]
         public void PrefetchModes_Start_PostTargetsInNumericPolicyOrderWhenManifestOrderIsLexicographic(string mode, int nextCount)
         {
-            var root = Path.Combine(TempDir.Path, "approved", "library", "mapping");
+            var root = Path.Join(TempDir.Path, "approved", "library", "mapping");
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174004";
             var revision = new string('a', 64);
             var paths = WriteManifest(root, mappingUuid, revision, 9, 10, 100, 11);
@@ -182,7 +182,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            ((LifecycleProxy)(object)library).Items = episodes.ToDictionary(item => item.Path, item => (BaseItem)item, StringComparer.Ordinal);
+            ((LifecycleProxy)library).Items = episodes.ToDictionary(item => item.Path, item => (BaseItem)item, StringComparer.Ordinal);
             var config = DefaultConfig();
             config.ManagedPublishingEnabled = true;
             config.ManagedPlaybackCacheEnabled = true;
@@ -193,7 +193,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             using (var entryPoint = new ManagedPlaybackCacheEntryPoint(sessions, users, library, () => config, () => client, () => DateTime.UtcNow, controlledClient => new M3uEditorClient(controlledClient, (host, cancellationToken) => Task.FromResult(new[] { IPAddress.Loopback }))))
             {
                 entryPoint.Run();
-                ((LifecycleProxy)(object)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "numeric-order", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                ((LifecycleProxy)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "numeric-order", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                 Assert.True(SpinWait.SpinUntil(() => handler.ReceivedBodySnapshot().Any(body => body.Contains("action=m3u_editor_cache_prefetch", StringComparison.Ordinal)), TimeSpan.FromSeconds(2)));
                 handler.AssertNoUnhandledRequests();
             }
@@ -208,7 +208,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         [Fact]
         public void ReconcileDuringIdentityLookup_RejectsOldStartAndAdmitsFreshGeneration()
         {
-            var root = Path.Combine(TempDir.Path, "approved", "library", "mapping");
+            var root = Path.Join(TempDir.Path, "approved", "library", "mapping");
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174001";
             var revisionA = new string('a', 64);
             var revisionB = new string('b', 64);
@@ -222,7 +222,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            var libraryProxy = (LifecycleProxy)(object)library;
+            var libraryProxy = (LifecycleProxy)library;
             libraryProxy.Items = episodes.ToDictionary(item => item.Path, item => (BaseItem)item, StringComparer.Ordinal);
             libraryProxy.BlockFindByPath = true;
             var config = DefaultConfig();
@@ -235,7 +235,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             using (var entryPoint = new ManagedPlaybackCacheEntryPoint(sessions, users, library, () => config, () => client, () => DateTime.UtcNow, controlledClient => new M3uEditorClient(controlledClient, (host, cancellationToken) => Task.FromResult(new[] { IPAddress.Loopback }))))
             {
                 entryPoint.Run();
-                ((LifecycleProxy)(object)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "old-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                ((LifecycleProxy)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "old-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                 Assert.True(libraryProxy.FindByPathEntered.Wait(TimeSpan.FromSeconds(2)));
                 WriteManifest(root, mappingUuid, revisionB);
                 config.ManagedMappingsJson = JsonSerializer.Serialize(new[] { new ManagedMappingState { MappingUuid = mappingUuid, IntegrationId = 7, OutputPath = root, ActiveRevision = revisionB, Success = true } });
@@ -243,13 +243,13 @@ namespace Emby.M3uEditor.Plugin.Tests
                 libraryProxy.ContinueFindByPath.Set();
                 Thread.Sleep(150);
                 Assert.Empty(handler.ReceivedBodySnapshot());
-                ((LifecycleProxy)(object)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "fresh-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                ((LifecycleProxy)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "fresh-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                 Assert.True(SpinWait.SpinUntil(() => handler.ReceivedBodySnapshot().Count == 3, TimeSpan.FromSeconds(2)));
                 config.ManagedPlaybackCacheEnabled = false;
                 ManagedPlaybackCacheEntryPoint.NotifyConfigurationChanged(false);
                 Assert.True(SpinWait.SpinUntil(() => handler.ReceivedBodySnapshot().Count == 4, TimeSpan.FromSeconds(2)));
-                ((LifecycleProxy)(object)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "late-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
-                ((LifecycleProxy)(object)sessions).Raise("PlaybackProgress", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "fresh-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                ((LifecycleProxy)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "late-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                ((LifecycleProxy)sessions).Raise("PlaybackProgress", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "fresh-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                 Thread.Sleep(100);
                 Assert.Equal(4, handler.ReceivedBodySnapshot().Count);
                 handler.AssertNoUnhandledRequests();
@@ -259,7 +259,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         [Fact]
         public void ConfigurationChangeDuringBlockedProvider_DropsStaleEnabledSnapshot()
         {
-            var root = Path.Combine(TempDir.Path, "approved", "library", "mapping");
+            var root = Path.Join(TempDir.Path, "approved", "library", "mapping");
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174002";
             var revision = new string('a', 64);
             var paths = WriteManifest(root, mappingUuid, revision);
@@ -284,7 +284,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
                 var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
                 var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-                ((LifecycleProxy)(object)library).Items = new Dictionary<string, BaseItem>(StringComparer.Ordinal) { [paths[0]] = episode };
+                ((LifecycleProxy)library).Items = new Dictionary<string, BaseItem>(StringComparer.Ordinal) { [paths[0]] = episode };
                 var firstRead = true;
                 using (var client = new HttpClient(handler))
                 using (var entryPoint = new ManagedPlaybackCacheEntryPoint(sessions, users, library, () =>
@@ -301,7 +301,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 }, () => client, () => DateTime.UtcNow, controlledClient => new M3uEditorClient(controlledClient, (host, cancellationToken) => Task.FromResult(new[] { IPAddress.Loopback }))))
                 {
                     entryPoint.Run();
-                    ((LifecycleProxy)(object)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episode, PlaySessionId = "stale-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                    ((LifecycleProxy)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episode, PlaySessionId = "stale-session", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                     Assert.True(providerEntered.Wait(TimeSpan.FromSeconds(2)));
                     ManagedPlaybackCacheEntryPoint.NotifyConfigurationChanged(false);
                     releaseProvider.Set();
@@ -316,7 +316,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         [Fact]
         public void ReconcileAfterQueuedStart_DropsOldInputAndAdmitsFreshInput()
         {
-            var root = Path.Combine(TempDir.Path, "approved", "library", "mapping");
+            var root = Path.Join(TempDir.Path, "approved", "library", "mapping");
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174003";
             var revisionA = new string('a', 64);
             var revisionB = new string('b', 64);
@@ -330,7 +330,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            var libraryProxy = (LifecycleProxy)(object)library;
+            var libraryProxy = (LifecycleProxy)library;
             libraryProxy.Items = episodes.ToDictionary(item => item.Path, item => (BaseItem)item, StringComparer.Ordinal);
             libraryProxy.BlockFindByPath = true;
             var config = DefaultConfig();
@@ -343,7 +343,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             using (var entryPoint = new ManagedPlaybackCacheEntryPoint(sessions, users, library, () => config, () => client, () => DateTime.UtcNow, controlledClient => new M3uEditorClient(controlledClient, (host, cancellationToken) => Task.FromResult(new[] { IPAddress.Loopback }))))
             {
                 entryPoint.Run();
-                var sessionProxy = (LifecycleProxy)(object)sessions;
+                var sessionProxy = (LifecycleProxy)sessions;
                 sessionProxy.Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "alpha", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                 Assert.True(libraryProxy.FindByPathEntered.Wait(TimeSpan.FromSeconds(2)));
                 sessionProxy.Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[1], PlaySessionId = "beta", MediaSource = new RuntimeMediaSource { Path = paths[1] } });
@@ -368,7 +368,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData("next-count")]
         public void ReconcileAfterCapturedPolicyChange_DropsOldInput(string changedPolicy)
         {
-            var root = Path.Combine(TempDir.Path, "approved", "library", "mapping");
+            var root = Path.Join(TempDir.Path, "approved", "library", "mapping");
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174005";
             var revision = new string('a', 64);
             var paths = WriteManifest(root, mappingUuid, revision);
@@ -381,7 +381,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            var libraryProxy = (LifecycleProxy)(object)library;
+            var libraryProxy = (LifecycleProxy)library;
             libraryProxy.Items = new Dictionary<string, BaseItem>(StringComparer.Ordinal) { [paths[0]] = episode };
             libraryProxy.BlockFindByPath = true;
             var current = DefaultConfig();
@@ -400,7 +400,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 Assert.True(SpinWait.SpinUntil(() => ManagedPlaybackCacheEntryPoint.IsCacheCapabilityReady(current), TimeSpan.FromSeconds(2)));
                 current.ManagedPlaybackCacheEnabled = true;
                 ManagedPlaybackCacheEntryPoint.NotifyConfigurationChanged(true);
-                ((LifecycleProxy)(object)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episode, PlaySessionId = "captured-policy", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                ((LifecycleProxy)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episode, PlaySessionId = "captured-policy", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                 Assert.True(libraryProxy.FindByPathEntered.Wait(TimeSpan.FromSeconds(2)));
                 current = JsonSerializer.Deserialize<PluginConfiguration>(JsonSerializer.Serialize(current));
                 switch (changedPolicy)
@@ -601,7 +601,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             bool nativeHttpSource = false,
             bool apiProfileIds = false)
         {
-            var root = Path.Combine(TempDir.Path, "approved", "library", "mapping");
+            var root = Path.Join(TempDir.Path, "approved", "library", "mapping");
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174000";
             var revision = new string('a', 64);
             var paths = WriteManifest(root, mappingUuid, revision);
@@ -614,9 +614,9 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            var sessionProxy = (LifecycleProxy)(object)sessions;
-            var userProxy = (LifecycleProxy)(object)users;
-            var libraryProxy = (LifecycleProxy)(object)library;
+            var sessionProxy = (LifecycleProxy)sessions;
+            var userProxy = (LifecycleProxy)users;
+            var libraryProxy = (LifecycleProxy)library;
             libraryProxy.Items = episodes.ToDictionary(item => item.Path, item => (BaseItem)item, StringComparer.Ordinal);
             if (watchSecondEpisode)
             {
@@ -724,18 +724,18 @@ namespace Emby.M3uEditor.Plugin.Tests
 
         private static string[] WriteManifest(string root, string mappingUuid, string revision, params int[] episodeNumbers)
         {
-            Directory.CreateDirectory(Path.Combine(root, ".m3u-editor-for-emby"));
+            Directory.CreateDirectory(Path.Join(root, ".m3u-editor-for-emby"));
             var files = (episodeNumbers == null || episodeNumbers.Length == 0 ? Enumerable.Range(1, 3) : episodeNumbers).Select(number =>
             {
                 var relative = "Season 1/Episode " + number.ToString("D2") + ".strm";
-                var path = Path.Combine(root, relative);
+                var path = Path.Join(root, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 var text = "https://editor.example.test/series/synthetic-user/synthetic-password/" + number + ".mkv?proxy=true\n";
                 File.WriteAllText(path, text);
                 return new { RelativePath = relative, Sha256 = Hash(text), Length = (long)Encoding.UTF8.GetByteCount(text), CanonicalId = "episode-" + number, VariantKey = "variant-A", SourceId = number, PlaylistId = 1, SeriesCanonicalId = "series-1", SeasonNumber = 1, EpisodeNumber = number };
             }).ToArray();
-            File.WriteAllText(Path.Combine(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new { FormatVersion = 1, MappingUuid = mappingUuid, Revision = revision, Files = files }));
-            return files.Select(file => Path.Combine(root, file.RelativePath)).ToArray();
+            File.WriteAllText(Path.Join(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new { FormatVersion = 1, MappingUuid = mappingUuid, Revision = revision, Files = files }));
+            return files.Select(file => Path.Join(root, file.RelativePath)).ToArray();
         }
 
         private static string Hash(string value)
@@ -815,8 +815,20 @@ namespace Emby.M3uEditor.Plugin.Tests
             }
             protected override object Invoke(MethodInfo targetMethod, object[] args)
             {
-                if (targetMethod.Name.StartsWith("add_", StringComparison.Ordinal)) { AddedEvents++; var name = targetMethod.Name.Substring(4); _handlers[name] = Delegate.Combine(_handlers.TryGetValue(name, out var existing) ? existing : null, (Delegate)args[0]); return null; }
-                if (targetMethod.Name.StartsWith("remove_", StringComparison.Ordinal)) { RemovedEvents++; var name = targetMethod.Name.Substring(7); if (_handlers.TryGetValue(name, out var existing)) _handlers[name] = Delegate.Remove(existing, (Delegate)args[0]); return null; }
+                if (targetMethod.Name.StartsWith("add_", StringComparison.Ordinal))
+                {
+                    AddedEvents++;
+                    var name = targetMethod.Name.Substring(4);
+                    _handlers[name] = Delegate.Combine(_handlers.TryGetValue(name, out var existing) ? existing : null, (Delegate)args[0]);
+                    return null;
+                }
+                if (targetMethod.Name.StartsWith("remove_", StringComparison.Ordinal))
+                {
+                    RemovedEvents++;
+                    var name = targetMethod.Name.Substring(7);
+                    if (_handlers.TryGetValue(name, out var existing)) _handlers[name] = Delegate.Remove(existing, (Delegate)args[0]);
+                    return null;
+                }
                 if (targetMethod.Name == "FindByPath")
                 {
                     FindByPathCalls++;
@@ -825,13 +837,13 @@ namespace Emby.M3uEditor.Plugin.Tests
                         FindByPathEntered.Set();
                         ContinueFindByPath.Wait(TimeSpan.FromSeconds(2));
                     }
-                    return args != null && args.Length > 0 && args[0] is string path && Items.TryGetValue(path, out var item) ? item : null;
+                    return args.Length > 0 && args[0] is string path && Items.TryGetValue(path, out var item) ? item : null;
                 }
                 if (targetMethod.Name == "GetUserData")
                 {
                     UserDataReads++;
-                    var userId = args != null && args.Length > 0 ? args[0] as string : null;
-                    var item = args != null && args.Length > 1 ? args[1] as BaseItem : null;
+                    var userId = args.Length > 0 ? args[0] as string : null;
+                    var item = args.Length > 1 ? args[1] as BaseItem : null;
                     if (string.Equals(userId, FailedUserId, StringComparison.Ordinal))
                     {
                         if (string.Equals(UserDataFailureMode, "null", StringComparison.Ordinal)) return null;

@@ -1,3 +1,4 @@
 overrides:
   'semantic-release>@semantic-release/npm': '-'
   handlebars: '4.7.10'
+  'execa@8>cross-spawn': '7.1.2'

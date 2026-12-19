@@ -113,8 +113,8 @@ namespace Emby.M3uEditor.Plugin.Service
                     result.UpdateInstalled = _updateInstalled;
                     result.IsPreRelease = ExtractJsonBool(releaseJson, "prerelease");
 
-                    // Suppress update banner if this version was already installed
-                    if (result.UpdateAvailable && !_updateInstalled)
+                    // An install record is only a fallback for ambiguous legacy DLLs.
+                    if (result.UpdateAvailable && !_updateInstalled && !PluginVersionHelper.HasInformationalVersion)
                     {
                         var config = Plugin.Instance?.Configuration;
                         if (config != null &&
@@ -147,7 +147,7 @@ namespace Emby.M3uEditor.Plugin.Service
 
         public static UpdateCheckResult CompareVersions(string currentVersion, string tagName, string releaseUrl, string body, string publishedAt)
         {
-            return CompareVersions(currentVersion, tagName, releaseUrl, body, publishedAt, false, false);
+            return CompareVersions(currentVersion, tagName, releaseUrl, body, publishedAt, true, false);
         }
 
         /// <summary>
@@ -199,6 +199,8 @@ namespace Emby.M3uEditor.Plugin.Service
                 return result;
             }
 
+            if (!useBeta && latest.PreRelease != null) return result;
+
             var cmp = SemVer.Compare(latest, current);
             result.UpdateAvailable = cmp > 0;
 
@@ -213,6 +215,7 @@ namespace Emby.M3uEditor.Plugin.Service
                 && useBeta
                 && currentVersionUnreliable
                 && latest.PreRelease != null
+                && new Version(latest.Major, latest.Minor, latest.Patch) < new Version(1, 7, 3)
                 && current.PreRelease == null
                 && latest.Major == current.Major
                 && latest.Minor == current.Minor

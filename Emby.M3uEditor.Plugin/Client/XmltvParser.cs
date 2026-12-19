@@ -27,7 +27,7 @@ namespace Emby.M3uEditor.Plugin.Client
             long? filterStartUnix,
             long? filterEndUnix)
         {
-            var result = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, List<EpgProgram>>(StringComparer.Ordinal);
 
             var settings = new XmlReaderSettings
             {
@@ -110,6 +110,7 @@ namespace Emby.M3uEditor.Plugin.Client
             var typedPosterCandidates = new List<ArtworkCandidate>();
             var artworkByUrl = new Dictionary<string, ArtworkEvidence>(StringComparer.Ordinal);
             var preserveNextIcon = false;
+            var sawNormalIcon = false;
             var preservationMarkers = 0;
             string preservedPrimaryUrl = null;
             while (reader.Read())
@@ -215,6 +216,11 @@ namespace Emby.M3uEditor.Plugin.Client
 
                     var src = reader.GetAttribute("src");
                     var sanitized = Util.UrlValidator.SanitizeHttpUrl(src);
+                    if (!sawNormalIcon)
+                    {
+                        sawNormalIcon = true;
+                        program.SourcePrimaryIconUrl = src == sanitized ? sanitized : null;
+                    }
                     if (sanitized == null)
                         continue;
                     if (isPreservedIcon)
@@ -317,16 +323,21 @@ namespace Emby.M3uEditor.Plugin.Client
             }
 
             var conflictingArtworkUrls = FindConflictingArtworkUrls(artworkByUrl);
-            var pairedPosters = new List<ArtworkCandidate>();
-            foreach (var standardPoster in standardPosterCandidates)
+            if (program.SourcePrimaryIconUrl != null && artworkByUrl.TryGetValue(program.SourcePrimaryIconUrl, out var sourceEvidence))
             {
-                var pairedPoster = FindConsistentPortraitPair(
+                program.SourcePrimaryIconWidth = sourceEvidence.Width;
+                program.SourcePrimaryIconHeight = sourceEvidence.Height;
+            }
+            var pairedPosters = new List<ArtworkCandidate>();
+            foreach (var pairedPoster in standardPosterCandidates
+                .Select(standardPoster => FindConsistentPortraitPair(
                     standardPoster.Url,
                     untypedIcons,
                     typedPosterCandidates,
-                    conflictingArtworkUrls);
-                if (pairedPoster != null && !ContainsUrl(pairedPosters, pairedPoster.Url))
-                    pairedPosters.Add(pairedPoster);
+                    conflictingArtworkUrls))
+                .Where(poster => poster != null && !ContainsUrl(pairedPosters, poster.Url)))
+            {
+                pairedPosters.Add(pairedPoster);
             }
 
             foreach (var typedPoster in typedPosterCandidates.Where(candidate =>
@@ -364,6 +375,11 @@ namespace Emby.M3uEditor.Plugin.Client
                 standardThumbCandidates,
                 conflictingArtworkUrls)
                 ?? SelectLastNonConflictingArtwork(legacyThumbCandidates, conflictingArtworkUrls);
+            if (program.ThumbImageUrl != null && artworkByUrl.TryGetValue(program.ThumbImageUrl, out var thumbEvidence))
+            {
+                program.ThumbWidth = thumbEvidence.Width;
+                program.ThumbHeight = thumbEvidence.Height;
+            }
             program.LogoImageUrl = SelectLastNonConflictingArtwork(legacyLogoCandidates, conflictingArtworkUrls);
             if (program.PosterUrl != null)
             {
@@ -432,12 +448,10 @@ namespace Emby.M3uEditor.Plugin.Client
             HashSet<string> conflictingArtworkUrls)
         {
             ArtworkCandidate candidate = null;
-            foreach (var icon in untypedIcons)
+            foreach (var icon in untypedIcons.Where(value =>
+                !conflictingArtworkUrls.Contains(value.Url)
+                && IsLegacyLandscape(value.Width, value.Height, value.Orient)))
             {
-                if (conflictingArtworkUrls.Contains(icon.Url)
-                    || !IsLegacyLandscape(icon.Width, icon.Height, icon.Orient))
-                    continue;
-
                 if (candidate == null)
                 {
                     candidate = icon;
@@ -478,16 +492,12 @@ namespace Emby.M3uEditor.Plugin.Client
                 return null;
 
             ArtworkCandidate pair = null;
-            foreach (var icon in untypedIcons)
+            // A scalar icon repeats the selected URL without adding geometry.
+            // Missing evidence must not contradict a complete portrait pair.
+            foreach (var icon in untypedIcons.Where(value =>
+                string.Equals(value.Url, posterUrl, StringComparison.Ordinal)
+                && (value.Width != 0 || value.Height != 0)))
             {
-                if (!string.Equals(icon.Url, posterUrl, StringComparison.Ordinal))
-                    continue;
-
-                // A scalar icon repeats the selected URL without adding geometry.
-                // Missing evidence must not contradict a complete portrait pair.
-                if (icon.Width == 0 && icon.Height == 0)
-                    continue;
-
                 if (!IsPortraitPoster(icon.Width, icon.Height, icon.Orient))
                     return null;
 
@@ -500,11 +510,9 @@ namespace Emby.M3uEditor.Plugin.Client
             if (pair == null)
                 return null;
 
-            foreach (var typedPoster in typedPosterCandidates)
+            foreach (var typedPoster in typedPosterCandidates.Where(value =>
+                string.Equals(value.Url, posterUrl, StringComparison.Ordinal)))
             {
-                if (!string.Equals(typedPoster.Url, posterUrl, StringComparison.Ordinal))
-                    continue;
-
                 if (!IsPortraitPoster(typedPoster.Width, typedPoster.Height, typedPoster.Orient)
                     || typedPoster.Width != pair.Width
                     || typedPoster.Height != pair.Height)
@@ -581,14 +589,10 @@ namespace Emby.M3uEditor.Plugin.Client
             List<string> candidates,
             HashSet<string> conflictingArtworkUrls)
         {
-            var selected = new List<string>();
-            foreach (var candidate in candidates)
-            {
-                if (!conflictingArtworkUrls.Contains(candidate) && !selected.Contains(candidate))
-                    selected.Add(candidate);
-            }
-
-            return selected;
+            return candidates
+                .Where(candidate => !conflictingArtworkUrls.Contains(candidate))
+                .Distinct()
+                .ToList();
         }
 
         private static void AddArtworkEvidence(
@@ -612,14 +616,9 @@ namespace Emby.M3uEditor.Plugin.Client
         private static HashSet<string> FindConflictingArtworkUrls(
             Dictionary<string, ArtworkEvidence> artworkByUrl)
         {
-            var conflicts = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var entry in artworkByUrl)
-            {
-                if (entry.Value.IsConflicting)
-                    conflicts.Add(entry.Key);
-            }
-
-            return conflicts;
+            return new HashSet<string>(
+                artworkByUrl.Where(entry => entry.Value.IsConflicting).Select(entry => entry.Key),
+                StringComparer.Ordinal);
         }
 
         private static bool ContainsUrl(List<ArtworkCandidate> candidates, string url)

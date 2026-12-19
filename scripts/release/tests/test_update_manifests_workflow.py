@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 
-WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/update-manifests.yml"
+WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/refresh-plugin-catalogs.yml"
 BOOTSTRAP_STEP = "      - name: Bootstrap gh-pages branch if missing"
 
 
@@ -45,11 +45,13 @@ def parse_steps(workflow):
     return steps
 
 
-def resolve_source_ref(ref, event_name, tag_name, sha, source_sha=None):
+def resolve_source_ref(ref, event_name, sha, source_sha=None, default_branch="main"):
     expression = re.fullmatch(
-        r"\$\{\{\s*github\.event_name == 'release' && "
-        r"github\.event\.release\.tag_name \|\| inputs\.source_sha \|\| github\.sha\s*\}\}", ref)
-    return tag_name if expression and event_name == "release" else (source_sha or sha) if expression else ref
+        r"\$\{\{\s*inputs\.source_sha \|\| github\.event_name == 'release' && "
+        r"format\('refs/heads/\{0\}', github\.event\.repository\.default_branch\) \|\| github\.sha\s*\}\}", ref)
+    if not expression:
+        return ref
+    return source_sha or (f"refs/heads/{default_branch}" if event_name == "release" else sha)
 
 
 def bootstrap_shell(workflow_text, remote):
@@ -110,15 +112,24 @@ class UpdateManifestsWorkflowTests(unittest.TestCase):
                             and step.get("with", {}).get("path") == "source"]
         self.assertEqual(1, len(source_checkouts))
         source_ref = source_checkouts[0]["with"]["ref"]
-        for event_name, tag_name, sha, expected in [
-            ("release", "v2.5.0-beta.3", "release-commit", "v2.5.0-beta.3"),
-            ("workflow_dispatch", None, "manual-selected-branch-commit", "manual-selected-branch-commit"),
+        for event_name, sha, expected in [
+            ("release", "legacy-tag-commit", "refs/heads/main"),
+            ("workflow_dispatch", "manual-main-commit", "manual-main-commit"),
         ]:
             with self.subTest(event_name=event_name):
-                self.assertEqual(expected, resolve_source_ref(source_ref, event_name, tag_name, sha))
+                self.assertEqual(expected, resolve_source_ref(source_ref, event_name, sha))
 
         self.assertEqual("exact-successful-ci-sha", resolve_source_ref(
-            source_ref, "push", None, "different-context-sha", "exact-successful-ci-sha"))
+            source_ref, "push", "different-context-sha", "exact-successful-ci-sha"))
+
+    def test_old_writer_path_is_retired_and_manual_refresh_is_default_branch_only(self):
+        self.assertFalse((WORKFLOW.parent / "update-manifests.yml").exists(),
+                         "Old workflow identity must be retired on the candidate tree")
+        workflow = WORKFLOW.read_text()
+        self.assertIn("  workflow_dispatch:\n  workflow_call:", workflow)  # No manual source override.
+        self.assertIn("types: [published, edited, deleted, unpublished]", workflow)
+        self.assertIn("    if: github.event_name != 'workflow_dispatch' || "
+                      "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", workflow)
 
     def test_successful_release_explicitly_calls_manifest_workflow_at_exact_source(self):
         ci = (WORKFLOW.parent / "ci.yml").read_text()
@@ -129,7 +140,7 @@ class UpdateManifestsWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", continuation)
         self.assertIn("github.ref == 'refs/heads/main'", continuation)
         self.assertIn("github.ref == 'refs/heads/develop'", continuation)
-        self.assertIn("uses: ./.github/workflows/update-manifests.yml", continuation)
+        self.assertIn("uses: ./.github/workflows/refresh-plugin-catalogs.yml", continuation)
         self.assertIn("source_sha: ${{ github.sha }}", continuation)
         self.assertIn("contents: write", continuation)
         self.assertNotIn("secrets:", continuation)

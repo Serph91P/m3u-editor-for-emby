@@ -66,11 +66,13 @@ namespace Emby.RuntimeCompatibility
                 tests.VerifyActiveAlias(context, plugin, startAlias: true);
                 tests.VerifyActiveAlias(context, plugin, startAlias: false);
                 tests.ConcurrentNativeOpens(context, plugin);
+                tests.ChannelAdmission(context, plugin);
                 tests.DvrLifecycle(context, plugin);
                 tests.StopOrder(false);
                 tests.StopOrder(true);
                 tests.RestartAndLateStop();
                 tests.ProbeAndPlayback();
+                tests.TranscodeCloseIdentity();
                 tests.DifferentChannels();
                 // Shared server contracts, not app/version-specific workarounds or physical device tests.
                 tests.Renegotiation(context, plugin, true, 0);
@@ -184,6 +186,23 @@ namespace Emby.RuntimeCompatibility
             Alive(reopened, 1);
             Stop(reopened, "same-session");
             Closed(reopened);
+        }
+
+        // EncodingCommon.AcquireResources opens with ConsumerId only, which the native manager ignores;
+        // EncodingJobInfo.DisposeLiveStream then closes with the play session ID (or the output path).
+        private void TranscodeCloseIdentity()
+        {
+            var peer = Open(42, "viewer");
+            for (var i = 0; i < 5; i++)
+            {
+                var transcode = Open(42, null);
+                Stop(transcode, "synthetic-play-session");
+                Closed(transcode);
+            }
+            Alive(peer, 1);
+            Stop(peer, "viewer");
+            Closed(peer);
+            Console.WriteLine("Transcoder close identity: five failed starts released their anonymous registrations.");
         }
 
         private void ProbeAndPlayback()

@@ -1,7 +1,8 @@
-name: Update Plugin Manifests
+name: Refresh Plugin Catalogs
 
 # Regenerates manifest.json (stable) and manifest-beta.json (stable+prerelease)
-# on the gh-pages branch every time a GitHub release is published.
+# on the gh-pages branch. The separate workflow path lets the owner retire the
+# writer still referenced by immutable legacy release tags (see release README).
 # Emby users add either URL under Dashboard -> Plugins -> Repositories.
 
 on:
@@ -24,13 +25,15 @@ concurrency:
 
 jobs:
   update:
+    if: github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout manifest-generator source
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.source_sha || github.sha }}
+          # A release edit refreshes the whole catalog, not just its tag.
+          ref: ${{ inputs.source_sha || github.event_name == 'release' && format('refs/heads/{0}', github.event.repository.default_branch) || github.sha }}
           path: source
 
       - name: Checkout gh-pages

@@ -180,6 +180,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             handler.RespondWith("/xmltv.php?", xmltvAvailable ? sourceXml : "unavailable",
                 xmltvAvailable ? System.Net.HttpStatusCode.OK : System.Net.HttpStatusCode.ServiceUnavailable);
             handler.RespondWith("action=get_simple_data_table&stream_id=42", json);
+            handler.RespondWith("/api/plugins/epg-enricher/", "{}", System.Net.HttpStatusCode.NotFound);
             var configuration = new PluginConfiguration
             {
                 BaseUrl = "https://editor.example.test",
@@ -219,6 +220,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 Assert.Equal(backdrop, native.BackdropImageUrl);
                 Assert.Equal(xmltvAvailable ? still : null, native.ThumbImageUrl);
                 Assert.Equal(requestCount, handler.ReceivedUrls.Count);
+                Assert.Single(System.Linq.Enumerable.Where(handler.ReceivedUrls, url => url.Contains("/api/plugins/epg-enricher/")));
                 Assert.Single(System.Linq.Enumerable.Where(handler.ReceivedUrls, url => url.Contains("/xmltv.php?")));
                 Assert.Equal(xmltvAvailable ? 0 : 1, System.Linq.Enumerable.Count(handler.ReceivedUrls,
                     url => url.Contains("action=get_simple_data_table")));
@@ -228,7 +230,7 @@ namespace Emby.M3uEditor.Plugin.Tests
 
         private static void ValidateWithPinnedXmltvDtd(XDocument document)
         {
-            var dtdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "xmltv", "xmltv.dtd");
+            var dtdPath = Path.Join(AppContext.BaseDirectory, "Fixtures", "xmltv", "xmltv.dtd");
             var validatedDocument = new XDocument(document);
             validatedDocument.AddFirst(new XDocumentType("tv", null, "xmltv.dtd", null));
 
