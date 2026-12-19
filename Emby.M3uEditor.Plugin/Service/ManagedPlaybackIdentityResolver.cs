@@ -486,22 +486,15 @@ namespace Emby.M3uEditor.Plugin.Service
             var fullRoot = Path.GetFullPath(root)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var fullTarget = Path.GetFullPath(target);
-            var relative = fullTarget.Substring(fullRoot.Length)
-                .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var current = fullRoot;
-            if (Directory.Exists(current) &&
-                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            if (Directory.Exists(fullRoot) && (File.GetAttributes(fullRoot) & FileAttributes.ReparsePoint) != 0)
             {
                 return true;
             }
 
-            foreach (var segment in relative.Split(
-                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                StringSplitOptions.RemoveEmptyEntries))
+            for (var path = fullTarget; path != null && path.Length > fullRoot.Length; path = Path.GetDirectoryName(path))
             {
-                current += Path.DirectorySeparatorChar + segment;
-                if ((File.Exists(current) || Directory.Exists(current)) &&
-                    (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                if ((File.Exists(path) || Directory.Exists(path)) &&
+                    (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 {
                     return true;
                 }
