@@ -453,8 +453,10 @@ namespace Emby.M3uEditor.Plugin.Tests
                 "http://m3u-editor/live/user/pass/42.ts",
                 stats);
 
+#pragma warning disable CS0612 // Obsolete in the Emby SDK, but still read by the server
             Assert.False(source.SupportsProbing);
             Assert.Equal(0, source.AnalyzeDurationMs);
+#pragma warning restore CS0612
             Assert.Equal(2, source.MediaStreams.Count);
             var video = source.MediaStreams.Single(stream => stream.Type == MediaStreamType.Video);
             Assert.Equal("hevc", video.Codec);
@@ -484,8 +486,10 @@ namespace Emby.M3uEditor.Plugin.Tests
             var source = MakeBareHost().CreateMediaSourceInfo(7, url, null);
 
             Assert.Equal("http://m3u-editor:36400/live/user/pass/7.m3u8", url);
+#pragma warning disable CS0612 // Obsolete in the Emby SDK, but still read by the server
             Assert.True(source.SupportsProbing);
             Assert.Equal(500, source.AnalyzeDurationMs);
+#pragma warning restore CS0612
             Assert.Collection(source.MediaStreams,
                 video => Assert.Equal("h264", video.Codec),
                 audio => Assert.Equal("aac", audio.Codec));
