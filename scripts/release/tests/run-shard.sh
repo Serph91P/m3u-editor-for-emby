@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../../.."
 tests=scripts/release/tests
 recovery=$tests/release-recovery.mjs
 runner='^real runner and builder'
-artifacts='^(published frontier|original DLL)'
+artifacts='^(published frontier|original DLL|shared sequence)'
 
 case "${1:-}" in
   contracts)
