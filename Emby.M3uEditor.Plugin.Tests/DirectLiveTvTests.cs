@@ -230,7 +230,7 @@ namespace Emby.M3uEditor.Plugin.Tests
 
         private static void ValidateWithPinnedXmltvDtd(XDocument document)
         {
-            var dtdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "xmltv", "xmltv.dtd");
+            var dtdPath = Path.Join(AppContext.BaseDirectory, "Fixtures", "xmltv", "xmltv.dtd");
             var validatedDocument = new XDocument(document);
             validatedDocument.AddFirst(new XDocumentType("tv", null, "xmltv.dtd", null));
 

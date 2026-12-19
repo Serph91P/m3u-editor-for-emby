@@ -122,11 +122,27 @@ namespace Emby.M3uEditor.Plugin.Service
             _sessionManager.PlaybackProgress += OnPlaybackProgress;
             _sessionManager.PlaybackStopped += OnPlaybackStopped;
             _userDataManager.UserDataSaved += OnUserDataSaved;
+            Activate(this);
+            RefreshCapabilityIfNeeded();
+        }
+
+        private static void Activate(ManagedPlaybackCacheEntryPoint entryPoint)
+        {
             lock (RuntimeGate)
             {
-                _current = this;
+                _current = entryPoint;
             }
-            RefreshCapabilityIfNeeded();
+        }
+
+        private static void Deactivate(ManagedPlaybackCacheEntryPoint entryPoint)
+        {
+            lock (RuntimeGate)
+            {
+                if (ReferenceEquals(_current, entryPoint))
+                {
+                    _current = null;
+                }
+            }
         }
 
         public void Dispose()
@@ -137,13 +153,7 @@ namespace Emby.M3uEditor.Plugin.Service
             }
 
             _disposed = true;
-            lock (RuntimeGate)
-            {
-                if (ReferenceEquals(_current, this))
-                {
-                    _current = null;
-                }
-            }
+            Deactivate(this);
             if (_running)
             {
                 _sessionManager.PlaybackStart -= OnPlaybackStart;
@@ -161,6 +171,7 @@ namespace Emby.M3uEditor.Plugin.Service
                 }
                 catch (AggregateException)
                 {
+                    // A failed consumer must not prevent the remaining cleanup.
                 }
             }
 
@@ -298,6 +309,7 @@ namespace Emby.M3uEditor.Plugin.Service
             }
             catch (OperationCanceledException)
             {
+                // Dispose cancels the consumer when it does not drain in time.
             }
         }
 
@@ -853,8 +865,10 @@ namespace Emby.M3uEditor.Plugin.Service
                     }
                 }
             }
-            catch (OperationCanceledException) { }
-            catch (HttpRequestException) { }
+            catch (Exception ex) when (ex is OperationCanceledException || ex is HttpRequestException)
+            {
+                // Cache control stays unavailable until the next refresh.
+            }
             finally
             {
                 lock (RuntimeGate)

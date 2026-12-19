@@ -30,7 +30,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData("queued", 1, true)]
         public void DeferredPrefetch_ActiveProgress_RetriesOnlyDeferredTargetsOnceWithNewRequestId(string status, int expectedAttempts, bool injectUnsentDeferred)
         {
-            var root = Path.Combine(TempDir.Path, "approved", "library", "mapping");
+            var root = Path.Join(TempDir.Path, "approved", "library", "mapping");
             const string mappingUuid = "123e4567-e89b-12d3-a456-426614174000";
             var revision = new string('a', 64);
             var paths = WriteManifest(root, mappingUuid, revision);
@@ -38,7 +38,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var config = DefaultConfig();
             config.ManagedPublishingEnabled = true;
             config.ManagedPublishingIntegrationId = 7;
-            config.ManagedApprovedOutputRoots = Path.Combine(TempDir.Path, "approved");
+            config.ManagedApprovedOutputRoots = Path.Join(TempDir.Path, "approved");
             config.ManagedMappingsJson = JsonSerializer.Serialize(new[] { new { MappingUuid = mappingUuid, IntegrationId = 7, OutputPath = root, ActiveRevision = revision, Success = true } });
             config.ManagedPlaybackCacheEnabled = true;
             config.ManagedPlaybackCacheMode = "next_n";
@@ -48,7 +48,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            var proxy = (LifecycleProxy)(object)sessions;
+            var proxy = (LifecycleProxy)sessions;
             var now = new DateTime(2026, 10, 18, 10, 0, 0, DateTimeKind.Utc);
             using (var handler = new DeferredPrefetchHandler { EpisodeTwoStatus = status, InjectUnsentDeferred = injectUnsentDeferred })
             using (var client = new HttpClient(handler))
@@ -95,7 +95,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 var body = request.Content == null ? string.Empty : await request.Content.ReadAsStringAsync();
                 var form = ParseForm(body);
                 string response;
-                if (!form.ContainsKey("request_id")) response = InjectUnsentDeferred ? CapabilityJson.Replace("\"max_targets\":100", "\"max_targets\":1") : CapabilityJson;
+                if (!form.TryGetValue("request_id", out var requestId)) response = InjectUnsentDeferred ? CapabilityJson.Replace("\"max_targets\":100", "\"max_targets\":1") : CapabilityJson;
                 else
                 {
                     Forms.Enqueue(form);
@@ -107,7 +107,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                         if (InjectUnsentDeferred)
                             results.Add(new { canonical_id = "episode-3", variant_key = "variant-A", status = "deferred" });
                     }
-                    response = JsonSerializer.Serialize(new { api_version = 1, data = new { request_id = form["request_id"], duplicate = false, results } });
+                    response = JsonSerializer.Serialize(new { api_version = 1, data = new { request_id = requestId, duplicate = false, results } });
                 }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
             }

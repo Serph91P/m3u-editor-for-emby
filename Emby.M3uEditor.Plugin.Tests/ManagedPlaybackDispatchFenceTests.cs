@@ -35,7 +35,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData("stop", "dispose")]
         public async Task Dispatch_DiscoveryCrossesConfigurationBoundary_OnlyLeaseStopSurvives(string input, string change)
         {
-            var root = System.IO.Path.Combine(TempDir.Path, "approved", "dispatch-fence");
+            var root = System.IO.Path.Join(TempDir.Path, "approved", "dispatch-fence");
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174005";
             var revision = new string('a', 64);
             var paths = WriteManifest(root, mappingUuid, revision);
@@ -51,7 +51,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var sessions = DispatchProxy.Create<ISessionManager, LifecycleProxy>();
             var users = DispatchProxy.Create<IUserDataManager, LifecycleProxy>();
             var library = DispatchProxy.Create<ILibraryManager, LifecycleProxy>();
-            ((LifecycleProxy)(object)library).Items = episodes.ToDictionary(item => item.Path, item => (BaseItem)item, StringComparer.Ordinal);
+            ((LifecycleProxy)library).Items = episodes.ToDictionary(item => item.Path, item => (BaseItem)item, StringComparer.Ordinal);
             using (var handler = new DispatchFenceHandler())
             using (var client = new HttpClient(handler))
             using (var entryPoint = new ManagedPlaybackCacheEntryPoint(sessions, users, library, () => config, () => client, () => DateTime.UtcNow, http => new M3uEditorClient(http, (host, token) => Task.FromResult(new[] { IPAddress.Loopback }))))
@@ -68,7 +68,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                     };
                 }
                 entryPoint.Run();
-                ((LifecycleProxy)(object)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "dispatch-fence", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
+                ((LifecycleProxy)sessions).Raise("PlaybackStart", new RuntimePlaybackProgressEventArgs { Item = episodes[0], PlaySessionId = "dispatch-fence", MediaSource = new RuntimeMediaSource { Path = paths[0] } });
                 if (input == "watched" || input == "stop")
                 {
                     await handler.InitialRelease.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -76,9 +76,9 @@ namespace Emby.M3uEditor.Plugin.Tests
                     handler.Bodies.Clear();
                     handler.BlockDiscovery = true;
                     if (input == "watched")
-                        ((LifecycleProxy)(object)users).Raise("UserDataSaved", new UserDataSaveEventArgs { User = new User { Id = userId }, Item = episodes[0], UserData = new UserItemData { Played = true } });
+                        ((LifecycleProxy)users).Raise("UserDataSaved", new UserDataSaveEventArgs { User = new User { Id = userId }, Item = episodes[0], UserData = new UserItemData { Played = true } });
                     else
-                        ((LifecycleProxy)(object)sessions).Raise("PlaybackStopped", new PlaybackStopEventArgs { PlaySessionId = "dispatch-fence" });
+                        ((LifecycleProxy)sessions).Raise("PlaybackStopped", new PlaybackStopEventArgs { PlaySessionId = "dispatch-fence" });
                 }
                 Task disposal = null;
                 try

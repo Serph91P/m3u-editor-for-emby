@@ -257,13 +257,13 @@ namespace Emby.M3uEditor.Plugin.Tests
         [Fact]
         public void BuildManagedDashboardStatus_RejectsUnconfinedManifestIdentity()
         {
-            var root = Path.Combine(Path.GetTempPath(), "managed-dashboard-identity-" + System.Guid.NewGuid().ToString("N"));
+            var root = Path.Join(Path.GetTempPath(), "managed-dashboard-identity-" + System.Guid.NewGuid().ToString("N"));
             var revision = new string('a', 64);
             var mappingUuid = "123e4567-e89b-12d3-a456-426614174099";
             try
             {
-                Directory.CreateDirectory(Path.Combine(root, ".m3u-editor-for-emby"));
-                File.WriteAllText(Path.Combine(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new
+                Directory.CreateDirectory(Path.Join(root, ".m3u-editor-for-emby"));
+                File.WriteAllText(Path.Join(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new
                 {
                     FormatVersion = 1,
                     MappingUuid = mappingUuid,
@@ -285,14 +285,14 @@ namespace Emby.M3uEditor.Plugin.Tests
         [Fact]
         public void BuildManagedDashboardStatus_RequiresIdentityFieldsInConfirmedActiveManifest()
         {
-            var root = Path.Combine(Path.GetTempPath(), "managed-dashboard-identity-" + System.Guid.NewGuid().ToString("N"));
+            var root = Path.Join(Path.GetTempPath(), "managed-dashboard-identity-" + System.Guid.NewGuid().ToString("N"));
             var revision = new string('a', 64);
             try
             {
-                Directory.CreateDirectory(Path.Combine(root, ".m3u-editor-for-emby"));
-                File.WriteAllText(Path.Combine(root, "episode-1.strm"), "synthetic");
+                Directory.CreateDirectory(Path.Join(root, ".m3u-editor-for-emby"));
+                File.WriteAllText(Path.Join(root, "episode-1.strm"), "synthetic");
                 var mappingUuid = "123e4567-e89b-12d3-a456-426614174098";
-                File.WriteAllText(Path.Combine(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new
+                File.WriteAllText(Path.Join(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new
                 {
                     FormatVersion = 1,
                     MappingUuid = mappingUuid,
@@ -310,7 +310,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 Assert.False(M3uEditorApi.BuildManagedDashboardStatus(config, null, 1, 10).ActiveManifestIdentityReady);
                 config.ManagedMappingsJson = JsonSerializer.Serialize(new[] { new ManagedMappingState { MappingUuid = mappingUuid, IntegrationId = -1, OutputPath = root, ActiveRevision = revision, Success = true } });
                 Assert.False(M3uEditorApi.BuildManagedDashboardStatus(config, null, 1, 10).ActiveManifestIdentityReady);
-                File.WriteAllText(Path.Combine(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new { Revision = revision, Files = new[] { new { RelativePath = "legacy.strm" } } }));
+                File.WriteAllText(Path.Join(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new { Revision = revision, Files = new[] { new { RelativePath = "legacy.strm" } } }));
                 Assert.False(M3uEditorApi.BuildManagedDashboardStatus(config, null, 1, 10).ActiveManifestIdentityReady);
             }
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
