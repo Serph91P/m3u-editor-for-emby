@@ -109,6 +109,10 @@ that an injected real test failure prevents DLL publication. The release loader
 smoke invokes no prepare or publish hooks. See
 [`scripts/release/SECURITY.md`](scripts/release/SECURITY.md) for audit policy.
 
+CI runs on pull requests and on pushes to `main` and `develop`. It splits these
+safeguards into parallel jobs with `scripts/release/tests/run-shard.sh`. The
+required `Build & Test` check passes only if every part succeeded.
+
 Successful CI releases explicitly call the reusable manifest workflow with the
 same source SHA. Manual manifest dispatch and human release events remain
 available; token-generated release events alone are not a continuation.

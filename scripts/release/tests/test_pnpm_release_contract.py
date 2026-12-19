@@ -19,7 +19,7 @@ class PnpmReleaseContractTests(unittest.TestCase):
 
     def test_both_jobs_use_single_frozen_pnpm_path(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text()
-        for job in (ci.split('  build-and-test:', 1)[1].split('  codeql:', 1)[0], ci.split('  release:', 1)[1]):
+        for job in (ci.split('  release-safeguards:', 1)[1].split('  build-and-test:', 1)[0], ci.split('  release:', 1)[1]):
             self.assertIn('pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1', job)
             self.assertIn('cache: pnpm', job)
             self.assertIn('pnpm install --frozen-lockfile --ignore-scripts', job)
