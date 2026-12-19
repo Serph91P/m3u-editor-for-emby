@@ -137,8 +137,7 @@ namespace Emby.M3uEditor.Plugin.Service
             {
                 try
                 {
-                    var manifestPath = Path.Combine(root, MetadataDirectoryName, "active.json");
-                    if (!File.Exists(manifestPath))
+                    if (!TryGetManifestPath(root, out var manifestPath) || !File.Exists(manifestPath))
                     {
                         continue;
                     }
@@ -169,17 +168,9 @@ namespace Emby.M3uEditor.Plugin.Service
                         }
                     }
                 }
-                catch (ArgumentException)
+                catch (Exception ex) when (IsManifestReadFailure(ex))
                 {
-                }
-                catch (IOException)
-                {
-                }
-                catch (JsonException)
-                {
-                }
-                catch (UnauthorizedAccessException)
-                {
+                    // An unreadable root cannot match; the others still can.
                 }
             }
 
@@ -225,7 +216,7 @@ namespace Emby.M3uEditor.Plugin.Service
                     return false;
                 }
 
-                var manifestPath = Path.Combine(anchor.ManagedRoot, MetadataDirectoryName, "active.json");
+                if (!TryGetManifestPath(anchor.ManagedRoot, out var manifestPath)) return false;
                 using (var document = JsonDocument.Parse(File.ReadAllText(manifestPath)))
                 {
                     var manifest = document.RootElement;
@@ -279,11 +270,24 @@ namespace Emby.M3uEditor.Plugin.Service
                     }
                 }
             }
-            catch (ArgumentException) { }
-            catch (IOException) { }
-            catch (JsonException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (IsManifestReadFailure(ex))
+            {
+                // An unreadable manifest or file is not evidence of ownership.
+            }
             return false;
+        }
+
+        private static bool TryGetManifestPath(string root, out string manifestPath)
+        {
+            manifestPath = null;
+            return ManagedOutputPolicy.TryJoinUnderRoot(root, MetadataDirectoryName, out var metadataRoot) &&
+                ManagedOutputPolicy.TryJoinUnderRoot(metadataRoot, "active.json", out manifestPath);
+        }
+
+        private static bool IsManifestReadFailure(Exception ex)
+        {
+            return ex is ArgumentException || ex is IOException || ex is JsonException ||
+                ex is UnauthorizedAccessException;
         }
 
         private static bool SamePlaybackItem(ManagedPlaybackIdentity left, ManagedPlaybackIdentity right)
@@ -359,10 +363,10 @@ namespace Emby.M3uEditor.Plugin.Service
                     }
                 }
             }
-            catch (ArgumentException) { }
-            catch (IOException) { }
-            catch (JsonException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (IsManifestReadFailure(ex))
+            {
+                // An unreadable manifest or file is not evidence of ownership.
+            }
 
             return false;
         }
@@ -379,7 +383,7 @@ namespace Emby.M3uEditor.Plugin.Service
 
             try
             {
-                var manifestPath = Path.Combine(current.ManagedRoot, MetadataDirectoryName, "active.json");
+                if (!TryGetManifestPath(current.ManagedRoot, out var manifestPath)) return result;
                 using (var document = JsonDocument.Parse(File.ReadAllText(manifestPath)))
                 {
                     var manifest = document.RootElement;
@@ -495,7 +499,7 @@ namespace Emby.M3uEditor.Plugin.Service
                 new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
                 StringSplitOptions.RemoveEmptyEntries))
             {
-                current = Path.Combine(current, segment);
+                current += Path.DirectorySeparatorChar + segment;
                 if ((File.Exists(current) || Directory.Exists(current)) &&
                     (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                 {
