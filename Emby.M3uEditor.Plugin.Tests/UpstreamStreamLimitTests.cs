@@ -102,6 +102,20 @@ namespace Emby.M3uEditor.Plugin.Tests
         }
 
         [Fact]
+        public async Task UnexpectedFailureDoesNotBlockLaterRequests()
+        {
+            var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var fail = true;
+            var limit = new UpstreamStreamLimit(
+                _ => fail ? throw new NotSupportedException("synthetic") : Task.FromResult<int?>(4), () => now);
+            Assert.Null(await limit.GetAsync(Config(), false, CancellationToken.None));
+
+            fail = false;
+            now = now.AddMinutes(1);
+            Assert.Equal(4, await limit.GetAsync(Config(), false, CancellationToken.None));
+        }
+
+        [Fact]
         public async Task StaleLimitDoesNotDelayPlaybackAndCancellationStopsWaiting()
         {
             var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
