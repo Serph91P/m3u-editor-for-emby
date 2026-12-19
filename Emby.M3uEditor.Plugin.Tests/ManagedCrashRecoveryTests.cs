@@ -16,7 +16,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         public void NullPreparation_IsRejectedByValidationRatherThanDereferenced(string json)
         {
             using var temp = new TempDirectory();
-            var intent = Path.Combine(temp.Path, "intent.json");
+            var intent = Path.Join(temp.Path, "intent.json");
             File.WriteAllText(intent, json);
             var transitionType = typeof(Emby.M3uEditor.Plugin.Service.StrmSyncService).Assembly.GetType(
                 "Emby.M3uEditor.Plugin.Service.ManagedPublishTransition", true);
@@ -208,7 +208,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             await Run("initial", control.Path);
             using var temp = new TempDirectory();
             await KillAt("hard-publish", temp.Path, phase);
-            Assert.False(File.Exists(Path.Combine(temp.Path, ".m3u-editor-for-emby/active.json")));
+            Assert.False(File.Exists(Path.Join(temp.Path, ".m3u-editor-for-emby/active.json")));
             Assert.NotEmpty(Directory.GetFiles(temp.Path, "*.strm", SearchOption.AllDirectories));
             await Run("initial", temp.Path);
             var before = Snapshot(temp.Path);
@@ -233,7 +233,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             using var temp = new TempDirectory();
             await Run("setup", temp.Path);
             await KillAt("hard-rollback", temp.Path, phase);
-            var scratch = Path.Combine(temp.Path, ".m3u-editor-for-emby/rollback-current");
+            var scratch = Path.Join(temp.Path, ".m3u-editor-for-emby/rollback-current");
             if (phase == "rollback-active" || phase == "rollback-previous")
                 Assert.NotEmpty(Directory.GetFiles(scratch, "*", SearchOption.AllDirectories));
             await Run("rollback", temp.Path);
@@ -242,7 +242,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             await Run("publish", temp.Path);
             Assert.Equal(before, Snapshot(temp.Path));
             await Run("rollback", temp.Path);
-            Assert.Equal("untouched", File.ReadAllText(Path.Combine(temp.Path, "foreign.sentinel")));
+            Assert.Equal("untouched", File.ReadAllText(Path.Join(temp.Path, "foreign.sentinel")));
         }
 
         [Theory]
@@ -260,7 +260,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 ManagedCrashProcess.Verify(temp.Path);
                 await Run("duplicate", temp.Path);
                 Assert.Equal(before, Snapshot(temp.Path));
-                Assert.Empty(Directory.GetDirectories(Path.Combine(temp.Path, ".m3u-editor-for-emby"), "staging-*"));
+                Assert.Empty(Directory.GetDirectories(Path.Join(temp.Path, ".m3u-editor-for-emby"), "staging-*"));
             }
             await Run("publish", temp.Path);
             await Run("rollback", temp.Path);
@@ -333,11 +333,11 @@ namespace Emby.M3uEditor.Plugin.Tests
             var rollback = operation == "rollback" || operation == "swap";
             await KillAt(rollback ? "hard-rollback" : "hard-publish", temp.Path,
                 operation == "partial" ? "during-stage-write" : operation == "swap" ? "before-rollback-swap" : rollback ? "rollback-previous" : "after-stage");
-            var metadata = Path.Combine(temp.Path, ".m3u-editor-for-emby");
-            var journal = Path.Combine(metadata, "transition.json");
+            var metadata = Path.Join(temp.Path, ".m3u-editor-for-emby");
+            var journal = Path.Join(metadata, "transition.json");
             var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(journal));
-            var directory = rollback ? Path.Combine(metadata, "rollback-current") : Directory.GetDirectories(metadata, "staging-*").Single();
-            if (damage == "foreign") File.WriteAllText(Path.Combine(directory, "foreign.sentinel"), "foreign");
+            var directory = rollback ? Path.Join(metadata, "rollback-current") : Directory.GetDirectories(metadata, "staging-*").Single();
+            if (damage == "foreign") File.WriteAllText(Path.Join(directory, "foreign.sentinel"), "foreign");
             if (damage == "modified")
             {
                 var file = operation == "partial" ? Directory.GetFiles(directory, "*.tmp-*", SearchOption.AllDirectories).Single()
@@ -349,8 +349,8 @@ namespace Emby.M3uEditor.Plugin.Tests
             if (damage == "manifest") json["Next"]["Files"][0]["Sha256"] = new string('0', 64);
             if (damage == "symlink")
             {
-                File.WriteAllText(Path.Combine(outside.Path, "sentinel"), "outside");
-                Directory.CreateSymbolicLink(Path.Combine(directory, "link"), outside.Path);
+                File.WriteAllText(Path.Join(outside.Path, "sentinel"), "outside");
+                Directory.CreateSymbolicLink(Path.Join(directory, "link"), outside.Path);
             }
             if (damage.StartsWith("intent-", StringComparison.Ordinal))
             {
@@ -362,7 +362,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 }
                 else if (damage == "intent-symlink")
                 {
-                    var target = Path.Combine(outside.Path, "intent.json");
+                    var target = Path.Join(outside.Path, "intent.json");
                     File.Copy(intent, target);
                     File.Delete(intent);
                     File.CreateSymbolicLink(intent, target);
@@ -396,9 +396,9 @@ namespace Emby.M3uEditor.Plugin.Tests
         public async Task UnjournaledStagingPrefix_DoesNotConferOwnership()
         {
             using var temp = new TempDirectory();
-            var directory = Path.Combine(temp.Path, ".m3u-editor-for-emby", "staging-" + Guid.NewGuid().ToString("N"));
+            var directory = Path.Join(temp.Path, ".m3u-editor-for-emby", "staging-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "foreign.sentinel"), "untouched");
+            File.WriteAllText(Path.Join(directory, "foreign.sentinel"), "untouched");
             var before = Snapshot(temp.Path);
             await Run("reject", temp.Path);
             await Run("reject", temp.Path);
@@ -411,10 +411,10 @@ namespace Emby.M3uEditor.Plugin.Tests
             using var temp = new TempDirectory();
             await Run("setup-identical", temp.Path);
             await KillAt("hard-rollback", temp.Path, "rollback-active");
-            var metadata = Path.Combine(temp.Path, ".m3u-editor-for-emby");
-            var saved = Path.Combine(metadata, "previous-files");
+            var metadata = Path.Join(temp.Path, ".m3u-editor-for-emby");
+            var saved = Path.Join(metadata, "previous-files");
             var missing = Directory.GetFiles(saved, "*", SearchOption.AllDirectories)
-                .First(path => File.Exists(Path.Combine(temp.Path, Path.GetRelativePath(saved, path))));
+                .First(path => File.Exists(Path.Join(temp.Path, Path.GetRelativePath(saved, path))));
             File.Delete(missing);
             var before = Snapshot(temp.Path);
             await Run("reject-duplicate", temp.Path);
@@ -451,7 +451,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             using var temp = new TempDirectory();
             await Run("setup", temp.Path);
             await KillAt("hard-publish", temp.Path, phase);
-            var journal = Path.Combine(temp.Path, ".m3u-editor-for-emby/transition.json");
+            var journal = Path.Join(temp.Path, ".m3u-editor-for-emby/transition.json");
             var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(journal)).AsObject();
             var legacyKeys = new[] { "FormatVersion", "Root", "MappingUuid", "Id", "StagingDirectory", "Phase", "Active", "Previous", "Next" };
             Assert.Equal(legacyKeys.OrderBy(key => key), json.Select(pair => pair.Key).OrderBy(key => key));
@@ -499,7 +499,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 {
                     var partial = Directory.GetFiles(root, "*.tmp-*", SearchOption.AllDirectories).Single();
                     Assert.Equal(65536, new FileInfo(partial).Length);
-                    var intent = Directory.GetFiles(Path.Combine(root, ".m3u-editor-for-emby"), "preparing-file-*.json").Single();
+                    var intent = Directory.GetFiles(Path.Join(root, ".m3u-editor-for-emby"), "preparing-file-*.json").Single();
                     using var preparing = System.Text.Json.JsonDocument.Parse(File.ReadAllText(intent));
                     Assert.True(System.Text.Encoding.UTF8.GetByteCount(preparing.RootElement.GetProperty("Content").GetString()) > new FileInfo(partial).Length);
                 }
@@ -519,7 +519,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             var directory = Environment.GetEnvironmentVariable("MANAGED_CRASH_EVIDENCE_DIR");
             if (string.IsNullOrEmpty(directory)) return;
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".json"), System.Text.Json.JsonSerializer.Serialize(value));
+            File.WriteAllText(Path.Join(directory, Guid.NewGuid().ToString("N") + ".json"), System.Text.Json.JsonSerializer.Serialize(value));
         }
 
         private static string[] Snapshot(string root) => Directory.GetFiles(root, "*", SearchOption.AllDirectories)
