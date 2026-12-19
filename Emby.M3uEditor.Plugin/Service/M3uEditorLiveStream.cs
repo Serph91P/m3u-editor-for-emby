@@ -25,7 +25,7 @@ namespace Emby.M3uEditor.Plugin.Service
         private bool _needsReconnect;
         private readonly object _consumerLock = new object();
         private readonly List<string> _consumers = new List<string>();
-        private readonly HashSet<string> _releasedRecordingConsumers = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _releasedConsumers = new HashSet<string>(StringComparer.Ordinal);
         private int _consumerCount;
         private SessionInfo _playbackSession;
         private string _playbackConsumerId;
@@ -139,13 +139,15 @@ namespace Emby.M3uEditor.Plugin.Service
                 var recording = consumerId != null && consumerId.Length > "Recording_".Length &&
                     consumerId.StartsWith("Recording_", StringComparison.Ordinal);
                 var removed = _consumers.Remove(consumerId);
-                // Emby 4.10 DVR opens with null PlaySessionId but closes with Recording_<id>.
-                // Honor that native close once, without releasing any named playback/recording owner.
-                if (!removed && recording && !_releasedRecordingConsumers.Contains(consumerId))
+                // Emby's DVR and transcoder open with a null PlaySessionId but close with their own ID
+                // (Recording_<id>, or the play session or output path of the transcode). Honor such a close
+                // once, and never release a named owner. Outside DVR it must be the only registration.
+                if (!removed && !string.IsNullOrEmpty(consumerId) && !_releasedConsumers.Contains(consumerId) &&
+                    (recording || _consumers.Count == 1))
                     removed = _consumers.Remove(null);
                 if (removed)
                 {
-                    if (recording) _releasedRecordingConsumers.Add(consumerId);
+                    if (!string.IsNullOrEmpty(consumerId)) _releasedConsumers.Add(consumerId);
                     if (_consumerCount > 0) _consumerCount--;
                 }
             }
