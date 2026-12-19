@@ -32,7 +32,7 @@ jobs:
       - name: Setup Node.js for release safeguards
         uses: actions/setup-node@v6
         with:
-          node-version: '22.23.2'
+          node-version: '26.15.1'
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
@@ -160,7 +160,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '22.23.2'
+          node-version: '26.15.1'
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - name: Setup .NET for release artifact build

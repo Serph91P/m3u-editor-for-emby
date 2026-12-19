@@ -44,10 +44,11 @@ assert.ok(!pluginNames.includes('@semantic-release/npm'), 'npm publishing requir
 for (const name of ['npm', '@semantic-release/npm']) {
   assert.throws(() => releaseRequire.resolve(name), { code: 'MODULE_NOT_FOUND' });
 }
-const { default: getConfig } = await import(new URL('lib/get-config.js', pathToFileURL(require.resolve('semantic-release'))));
-const loaded = await getConfig({ cwd: root, env: process.env, logger });
+const { resolveConfig } = await import(pathToFileURL(releaseRequire.resolve('@semantic-release/core')).href);
+const loadConfig = options => resolveConfig({ cwd: root, env: process.env, logger }, options, { buildPlugins: true });
+const loaded = await loadConfig({});
 assert.deepEqual(loaded.options.plugins, config.plugins);
 assert.deepEqual(loaded.options.branches, config.branches);
-await assert.rejects(getConfig({ cwd: root, env: process.env, logger }, { plugins: ['@semantic-release/npm'] }),
+await assert.rejects(loadConfig({ plugins: ['@semantic-release/npm'] }),
   /Cannot find (module|package)/);
 console.log('PASS: real configuration loader, all configured plugins, npm publishing guard, commit classifications, branch matching, real release notes and plugin imports; no publish hooks invoked.');

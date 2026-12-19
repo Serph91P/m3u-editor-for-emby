@@ -13,6 +13,7 @@ class PnpmReleaseContractTests(unittest.TestCase):
         policy = (ROOT / 'pnpm-workspace.yaml').read_text()
         self.assertIn("'semantic-release>@semantic-release/npm': '-'", policy)
         self.assertIn("handlebars: '4.7.10'", policy)
+        self.assertIn("'execa@8>cross-spawn': '7.1.2'", policy)
         self.assertTrue((ROOT / 'pnpm-lock.yaml').exists())
         self.assertFalse((ROOT / 'package-lock.json').exists())
 
