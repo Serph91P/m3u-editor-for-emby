@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -79,20 +81,26 @@ namespace Emby.M3uEditor.Plugin.Service
             {
                 limit = await _fetch(config).ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is OperationCanceledException ||
+                ex is InvalidOperationException || ex is FormatException)
             {
                 // Unreachable or invalid upstream: keep the last known limit.
             }
-
-            lock (_lock)
+            finally
             {
-                if (!string.Equals(source, _source, StringComparison.Ordinal)) return;
-                if (limit > 0)
+                // Runs for unexpected errors too, so that a later start can ask again.
+                lock (_lock)
                 {
-                    _limit = limit;
-                    _succeededAt = _utcNow();
+                    if (string.Equals(source, _source, StringComparison.Ordinal))
+                    {
+                        if (limit > 0)
+                        {
+                            _limit = limit;
+                            _succeededAt = _utcNow();
+                        }
+                        _refresh = null;
+                    }
                 }
-                _refresh = null;
             }
         }
     }
