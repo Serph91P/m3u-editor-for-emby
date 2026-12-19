@@ -9,13 +9,16 @@ using Emby.M3uEditor.Plugin.Client.Models;
 using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.LiveTv;
 using MediaBrowser.Model.Logging;
 using MediaBrowser.Model.MediaInfo;
+using MediaBrowser.Model.Session;
 using STJ = System.Text.Json;
 using Emby.M3uEditor.Plugin.Util;
 
@@ -51,6 +54,7 @@ namespace Emby.M3uEditor.Plugin.Service
         private static readonly UpstreamStreamLimit UpstreamLimit = new UpstreamStreamLimit(FetchUpstreamLimitAsync);
 
         private readonly IServerApplicationHost _applicationHost;
+        private readonly ChannelFailureNotifier _channelFailures;
 
         private volatile Dictionary<int, StreamStatsInfo> _streamStats = new Dictionary<int, StreamStatsInfo>();
         private List<ChannelInfo> _cachedChannels;
@@ -73,6 +77,9 @@ namespace Emby.M3uEditor.Plugin.Service
         {
             SetInstance(this);
             _applicationHost = applicationHost;
+            _channelFailures = new ChannelFailureNotifier((playSessionId, channelName) =>
+                // Emby may hold its live stream lock here, so never send from this call.
+                Task.Run(() => NotifyChannelFailedAsync(playSessionId, channelName)));
         }
 
         public static M3uEditorTunerHost Instance => _instance;
@@ -675,13 +682,50 @@ namespace Emby.M3uEditor.Plugin.Service
                     Logger.Warn("Live TV limit of {0} channel(s) reached; open channels: {1}", limit,
                         string.Join(", ", OccupiedChannels(tuner.Id, currentLiveStreams)));
                     throw new LiveTvConflictException(
-                        (tuner.FriendlyName ?? tuner.Type) + " simultaneous stream limit has been reached.");
+                        LiveTvMessages.LimitReached(ServerCulture(), tuner.FriendlyName ?? tuner.Type, limit));
                 }
             }
 
             // Admission is decided above; an empty list keeps Emby from counting the opens again.
             return await GetChannelStream(
                 tuner, dbChannel, tunerChannelId, streamId, new List<ILiveStream>(), cancellationToken).ConfigureAwait(false);
+        }
+
+        private string ServerCulture()
+        {
+            try
+            {
+                return _applicationHost?.Resolve<IServerConfigurationManager>()?.Configuration?.UICulture;
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                // The language only affects wording; it must never change the playback result.
+                return null;
+            }
+        }
+
+        internal async Task NotifyChannelFailedAsync(string playSessionId, string channelName)
+        {
+            try
+            {
+                var sessions = _applicationHost.Resolve<ISessionManager>();
+                // A playback that was stopped or replaced is no longer registered, so its viewer gets no message.
+                var session = sessions.Sessions.FirstOrDefault(s => s.GetPlaySessionInfo(playSessionId) != null);
+                if (session == null) return;
+
+                var culture = ServerCulture();
+                Logger?.Warn("Channel {0} repeatedly failed to play; notifying {1}", channelName, session.Client);
+                await sessions.SendMessageCommand(null, session.Id, new MessageCommand
+                {
+                    Header = LiveTvMessages.ChannelFailedHeader(culture),
+                    Text = LiveTvMessages.ChannelFailed(culture, channelName),
+                    TimeoutMs = 10000,
+                }, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                Logger?.Warn("Could not notify the viewer about channel {0}: {1}", channelName, ex.Message);
+            }
         }
 
         internal static bool CanOpenChannel(
@@ -745,7 +789,12 @@ namespace Emby.M3uEditor.Plugin.Service
             }
 
             var httpClient = Plugin.CreateHttpClient();
-            ILiveStream liveStream = new M3uEditorLiveStream(mediaSource, tuner.Id, httpClient, Logger);
+            var channelName = tunerChannel.Name ?? tunerChannel.Id;
+            ILiveStream liveStream = new M3uEditorLiveStream(mediaSource, tuner.Id, httpClient, Logger)
+            {
+                TranscodeEnded = (stream, playSessionId) =>
+                    _channelFailures?.OnTranscodeEnded(stream.SourceId, channelName, playSessionId, stream.DateOpened),
+            };
 
             Logger.Info("Opening live stream for channel {0} (stream {1})",
                 tunerChannel.Name ?? tunerChannel.Id, streamId);
