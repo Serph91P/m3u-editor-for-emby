@@ -110,6 +110,7 @@ namespace Emby.M3uEditor.Plugin.Service
             UniqueId = Guid.NewGuid().ToString("N");
             TunerHostId = tunerHostId;
             OriginalStreamId = mediaSource.Id;
+            SourceId = mediaSource.Id;
             // Emby derives the registry key from MediaSource.Id, not UniqueId.
             mediaSource.Id = UniqueId;
             DateOpened = DateTimeOffset.UtcNow;
@@ -157,6 +158,8 @@ namespace Emby.M3uEditor.Plugin.Service
         }
 
         public string OriginalStreamId { get; set; }
+        // Emby may overwrite OriginalStreamId, including with null for recordings.
+        internal string SourceId { get; }
         public string TunerHostId { get; }
         public bool EnableStreamSharing => false;
         public MediaSourceInfo MediaSource { get; set; }

@@ -195,4 +195,7 @@ HTTP, HLS, native TS transport, browser/iOS/Android TV player, proxy-sharing or
 production acceptance. Probe/playback membership tests are not transport probes.
 Those user paths remain separate integration/device checks.
 `EnableStreamSharing` remains false; upstream sharing is the backend/proxy's
-responsibility.
+responsibility. The plugin therefore re-implements `ITunerHost.GetChannelStream`,
+the call `EmbyTV` makes, and counts distinct channels instead of registered opens.
+`ChannelAdmission` covers this path; the other capacity tests call the native
+`BaseTunerHost` method directly and keep its per-open counting.
