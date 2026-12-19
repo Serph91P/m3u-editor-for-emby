@@ -113,9 +113,8 @@ namespace Emby.M3uEditor.Plugin.Service
 
         private static bool IsHex(char value)
         {
-            return (value >= '0' && value <= '9') ||
-                   (value >= 'a' && value <= 'f') ||
-                   (value >= 'A' && value <= 'F');
+            var lower = value | 0x20;
+            return (value >= '0' && value <= '9') || (lower >= 'a' && lower <= 'f');
         }
     }
 }

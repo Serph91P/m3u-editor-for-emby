@@ -52,7 +52,7 @@ namespace Emby.M3uEditor.Plugin.Tests
         {
             var parsed = UpdateInstaller.ParseSha256Digest(digest);
             Assert.Equal(valid, parsed != null);
-            if (valid) Assert.Equal(parsed.ToLowerInvariant(), parsed);
+            Assert.Equal(parsed?.ToLowerInvariant(), parsed);
         }
 
         [Fact]

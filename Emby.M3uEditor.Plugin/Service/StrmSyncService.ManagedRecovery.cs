@@ -351,8 +351,11 @@ namespace Emby.M3uEditor.Plugin.Service
                 var saved = old != null && quarantine != null && RecoveryFileMatches(CombineUnderRoot(quarantine, old.RelativePath), old);
                 RequireRecovery(old == null || saved || RecoveryFileMatches(path, old));
                 if (File.Exists(path))
-                    RequireRecovery((old != null && !saved && RecoveryFileMatches(path, old)) ||
-                        (next != null && RecoveryFileMatches(path, next) && (old == null || saved)));
+                {
+                    // Until the active file is in quarantine, only its own bytes may be here.
+                    var expected = old != null && !saved ? old : next;
+                    RequireRecovery(expected != null && RecoveryFileMatches(path, expected));
+                }
             }
         }
 

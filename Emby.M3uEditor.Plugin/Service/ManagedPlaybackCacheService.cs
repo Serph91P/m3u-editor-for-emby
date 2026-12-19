@@ -184,13 +184,11 @@ namespace Emby.M3uEditor.Plugin.Service
                 session.Sequence++;
                 session.LastHeartbeatUtc = now;
                 TryEnqueue(CreatePlaybackCommand(session, "heartbeat", _generation));
-                if (!session.DeferredRetryUsed && session.DeferredTargets != null && now >= session.RetryNotBeforeUtc)
+                if (!session.DeferredRetryUsed && session.DeferredTargets != null && now >= session.RetryNotBeforeUtc &&
+                    TryEnqueue(CreatePrefetchCommand(session, session.DeferredTargets, _generation, true)))
                 {
-                    if (TryEnqueue(CreatePrefetchCommand(session, session.DeferredTargets, _generation, true)))
-                    {
-                        session.DeferredRetryUsed = true;
-                        session.DeferredTargets = null;
-                    }
+                    session.DeferredRetryUsed = true;
+                    session.DeferredTargets = null;
                 }
             }
         }
@@ -297,22 +295,23 @@ namespace Emby.M3uEditor.Plugin.Service
                 _commands.CompleteAdding();
             }
 
-            try
+            using (_commands)
+            using (_cancellation)
             {
-                if (!_consumer.Wait(TimeSpan.FromSeconds(2)))
+                try
                 {
-                    _cancellation.Cancel();
-                    _consumer.Wait(TimeSpan.FromSeconds(1));
+                    if (!_consumer.Wait(TimeSpan.FromSeconds(2)))
+                    {
+                        _cancellation.Cancel();
+                        _consumer.Wait(TimeSpan.FromSeconds(1));
+                    }
                 }
-            }
-            catch (AggregateException)
-            {
-            }
-            finally
-            {
+                catch (AggregateException)
+                {
+                    // A failed consumer must not prevent the remaining cleanup.
+                }
+
                 _cancellation.Cancel();
-                _cancellation.Dispose();
-                _commands.Dispose();
             }
         }
 
@@ -405,14 +404,10 @@ namespace Emby.M3uEditor.Plugin.Service
         {
             try
             {
-                foreach (var command in _commands.GetConsumingEnumerable(_cancellation.Token))
+                foreach (var prepared in _commands.GetConsumingEnumerable(_cancellation.Token)
+                    .Select(PrepareDispatch)
+                    .Where(command => command != null))
                 {
-                    var prepared = PrepareDispatch(command);
-                    if (prepared == null)
-                    {
-                        continue;
-                    }
-
                     try
                     {
                         _send(prepared, _cancellation.Token).GetAwaiter().GetResult();
@@ -429,6 +424,7 @@ namespace Emby.M3uEditor.Plugin.Service
             }
             catch (OperationCanceledException)
             {
+                // Dispose cancels the consumer when it does not drain in time.
             }
         }
 

@@ -53,7 +53,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             Assert.Equal(before, Snapshot(temp.Path));
             await Run("rollback", temp.Path);
             ManagedCrashProcess.Verify(temp.Path);
-            Assert.Contains(new string('b', 64), File.ReadAllText(Path.Combine(temp.Path, ".m3u-editor-for-emby/active.json")));
+            Assert.Contains(new string('b', 64), File.ReadAllText(Path.Join(temp.Path, ".m3u-editor-for-emby/active.json")));
         }
 
         [Theory]
@@ -76,7 +76,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             await Run("setup", temp.Path);
             await Run("crash", temp.Path, "after-quarantine", 73);
             await Run("rollback", temp.Path);
-            Assert.Contains(new string('a', 64), File.ReadAllText(Path.Combine(temp.Path, ".m3u-editor-for-emby/active.json")));
+            Assert.Contains(new string('a', 64), File.ReadAllText(Path.Join(temp.Path, ".m3u-editor-for-emby/active.json")));
         }
 
         [Theory]
@@ -123,8 +123,8 @@ namespace Emby.M3uEditor.Plugin.Tests
             using var foreign = new TempDirectory();
             await Run("setup", temp.Path);
             await Run("crash", temp.Path, "after-quarantine", 73);
-            var metadata = Path.Combine(temp.Path, ".m3u-editor-for-emby");
-            var journal = Path.Combine(metadata, "transition.json");
+            var metadata = Path.Join(temp.Path, ".m3u-editor-for-emby");
+            var journal = Path.Join(metadata, "transition.json");
             var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(journal));
             switch (damage)
             {
@@ -139,14 +139,14 @@ namespace Emby.M3uEditor.Plugin.Tests
                 case "metadata-path": json["Next"]["Files"][0]["RelativePath"] = ".m3u-editor-for-emby/active.json"; break;
                 case "staging": json["StagingDirectory"] = "../foreign"; break;
                 case "hash": json["Next"]["Files"][0]["Sha256"] = new string('0', 64); break;
-                case "foreign-quarantine": File.WriteAllText(Path.Combine(metadata, "previous-files/foreign.sentinel"), "foreign"); break;
-                case "foreign-backup": File.WriteAllText(Path.Combine(Directory.GetDirectories(metadata, "previous-backup-*").Single(), "foreign.sentinel"), "foreign"); break;
-                case "foreign-staging": File.WriteAllText(Path.Combine(Directory.GetDirectories(metadata, "staging-*").Single(), "foreign.sentinel"), "foreign"); break;
-                case "foreign-empty-directory": Directory.CreateDirectory(Path.Combine(metadata, "previous-files/unowned")); break;
-                case "foreign-public": File.WriteAllText(Path.Combine(temp.Path, "Synthetic/movie.nfo"), "foreign"); break;
+                case "foreign-quarantine": File.WriteAllText(Path.Join(metadata, "previous-files/foreign.sentinel"), "foreign"); break;
+                case "foreign-backup": File.WriteAllText(Path.Join(Directory.GetDirectories(metadata, "previous-backup-*").Single(), "foreign.sentinel"), "foreign"); break;
+                case "foreign-staging": File.WriteAllText(Path.Join(Directory.GetDirectories(metadata, "staging-*").Single(), "foreign.sentinel"), "foreign"); break;
+                case "foreign-empty-directory": Directory.CreateDirectory(Path.Join(metadata, "previous-files/unowned")); break;
+                case "foreign-public": File.WriteAllText(Path.Join(temp.Path, "Synthetic/movie.nfo"), "foreign"); break;
                 case "symlink":
-                    File.WriteAllText(Path.Combine(foreign.Path, "foreign.sentinel"), "foreign");
-                    Directory.CreateSymbolicLink(Path.Combine(metadata, "previous-files/link"), foreign.Path);
+                    File.WriteAllText(Path.Join(foreign.Path, "foreign.sentinel"), "foreign");
+                    Directory.CreateSymbolicLink(Path.Join(metadata, "previous-files/link"), foreign.Path);
                     break;
             }
             if (damage != "truncated") File.WriteAllText(journal, json.ToJsonString());
@@ -156,7 +156,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             await Run("reject-rollback", temp.Path);
             Assert.Equal(before, Snapshot(temp.Path));
             Assert.Equal(outside, Snapshot(foreign.Path));
-            if (damage == "foreign-empty-directory") Assert.True(Directory.Exists(Path.Combine(metadata, "previous-files/unowned")));
+            if (damage == "foreign-empty-directory") Assert.True(Directory.Exists(Path.Join(metadata, "previous-files/unowned")));
         }
 
         [Theory]
@@ -167,7 +167,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             using var temp = new TempDirectory();
             await Run("setup", temp.Path);
             await Run("case-crash", temp.Path, "after-publish", 73);
-            var nextFile = Path.Combine(temp.Path, "synthetic/movie.nfo");
+            var nextFile = Path.Join(temp.Path, "synthetic/movie.nfo");
             Assert.True(File.Exists(nextFile));
             File.WriteAllText(nextFile, "FOREIGN MODIFIED CONTENT");
             var before = Snapshot(temp.Path);
@@ -177,7 +177,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             Assert.Equal(directories, Directory.GetDirectories(temp.Path, "*", SearchOption.AllDirectories).OrderBy(path => path).ToArray());
             await Run(operation, temp.Path);
             Assert.Equal(before, Snapshot(temp.Path));
-            Assert.True(File.Exists(Path.Combine(temp.Path, ".m3u-editor-for-emby/transition.json")));
+            Assert.True(File.Exists(Path.Join(temp.Path, ".m3u-editor-for-emby/transition.json")));
         }
 
         [Theory]
@@ -195,7 +195,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             await Run("duplicate", temp.Path);
             Assert.Equal(before, Snapshot(temp.Path));
             await Run("rollback", temp.Path);
-            Assert.Contains(new string('a', 64), File.ReadAllText(Path.Combine(temp.Path, ".m3u-editor-for-emby/active.json")));
+            Assert.Contains(new string('a', 64), File.ReadAllText(Path.Join(temp.Path, ".m3u-editor-for-emby/active.json")));
         }
 
         [Theory]
