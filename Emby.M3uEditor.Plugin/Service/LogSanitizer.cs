@@ -13,16 +13,16 @@ namespace Emby.M3uEditor.Plugin.Service
             RegexOptions.Compiled);
 
         private static readonly Regex XtreamCredRegex = new Regex(
-            @"/live/[^/]+/[^/]+/",
-            RegexOptions.Compiled);
+            @"/(live|movie|series|timeshift)/[^/\s]+/[^/\s]+/",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Regex EmailRegex = new Regex(
             @"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}",
             RegexOptions.Compiled);
 
         private static readonly Regex ProviderHostRegex = new Regex(
-            @"(https?://)([^/:]+)(:\d+)?(/player_api\.php|/live/|/movie/|/series/)",
-            RegexOptions.Compiled);
+            @"(https?://)([^/:]+)(:\d+)?(/player_api\.php|/live/|/movie/|/series/|/timeshift/)",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Regex QueryCredentialRegex = new Regex(
             @"([?&](?:username|password)=)[^&\s]+",
@@ -82,8 +82,8 @@ namespace Emby.M3uEditor.Plugin.Service
             }
             s = sbRestore.ToString();
 
-            // Redact Xtream credentials in URLs: /live/user/pass/
-            s = XtreamCredRegex.Replace(s, "/live/<user>/<pass>/");
+            // Redact Xtream credentials in URLs: /{live|movie|series|timeshift}/user/pass/
+            s = XtreamCredRegex.Replace(s, "/$1/<user>/<pass>/");
 
             // Redact query parameter credentials and API keys.
             s = QueryCredentialRegex.Replace(s, "$1<redacted>");

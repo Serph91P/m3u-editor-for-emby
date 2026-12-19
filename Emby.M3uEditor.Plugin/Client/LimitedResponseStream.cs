@@ -10,10 +10,17 @@ namespace Emby.M3uEditor.Plugin.Client
     {
         private readonly Stream _inner;
         private readonly long _maximumBytes;
+        private readonly string _limitMessage;
         private long _bytesRead;
 
         internal LimitedResponseStream(Stream inner, long maximumBytes)
+            : this(inner, maximumBytes, "Managed backend response limit exceeded.")
         {
+        }
+
+        internal LimitedResponseStream(Stream inner, long maximumBytes, string limitMessage)
+        {
+            _limitMessage = limitMessage ?? "Response limit exceeded.";
             _inner = inner ?? throw new ArgumentNullException(nameof(inner));
             if (maximumBytes < 0 || maximumBytes == long.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(maximumBytes));
@@ -42,7 +49,7 @@ namespace Emby.M3uEditor.Plugin.Client
         private int ReadSize(int requested)
         {
             if (_bytesRead > _maximumBytes)
-                throw new InvalidOperationException("Managed backend response limit exceeded.");
+                throw new InvalidOperationException(_limitMessage);
             return (int)Math.Min(requested, _maximumBytes - _bytesRead + 1);
         }
 
@@ -50,7 +57,7 @@ namespace Emby.M3uEditor.Plugin.Client
         {
             _bytesRead += read;
             if (_bytesRead > _maximumBytes)
-                throw new InvalidOperationException("Managed backend response limit exceeded.");
+                throw new InvalidOperationException(_limitMessage);
             return read;
         }
 

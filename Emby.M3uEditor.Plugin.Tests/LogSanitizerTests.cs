@@ -33,6 +33,21 @@ namespace Emby.M3uEditor.Plugin.Tests
             Assert.DoesNotContain("pass123", result);
         }
 
+        [Theory]
+        [InlineData("movie", "https://provider.example/movie/john/pass123/987.mkv")]
+        [InlineData("series", "https://provider.example/series/john/pass123/654.mp4")]
+        [InlineData("timeshift", "https://provider.example/timeshift/john/pass123/60/2026-11-29:12-00/42.ts")]
+        [InlineData("LIVE", "https://provider.example/LIVE/john/pass123/1.ts")]
+        public void RedactsXtreamCredentialsForEveryStreamPathKind(string kind, string url)
+        {
+            var result = LogSanitizer.SanitizeLine("Stream URL: " + url, string.Empty, string.Empty);
+
+            Assert.Contains("/" + kind + "/<user>/<pass>/", result);
+            Assert.Contains("<provider-host>", result);
+            Assert.DoesNotContain("john", result);
+            Assert.DoesNotContain("pass123", result);
+        }
+
         [Fact]
         public void RedactsQueryCredentialsApiKeysAndTokens()
         {

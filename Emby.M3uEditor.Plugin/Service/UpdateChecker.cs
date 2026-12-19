@@ -15,6 +15,7 @@ namespace Emby.M3uEditor.Plugin.Service
         public string ReleaseNotes { get; set; }
         public string PublishedAt { get; set; }
         public string DownloadUrl { get; set; }
+        public string DownloadSha256 { get; set; }
         public string Error { get; set; }
         public bool IsPreRelease { get; set; }
     }
@@ -99,7 +100,16 @@ namespace Emby.M3uEditor.Plugin.Service
 
                     result = CompareVersions(currentVersion, tagName, htmlUrl, body, publishedAt,
                         useBeta, !PluginVersionHelper.HasInformationalVersion);
-                    result.DownloadUrl = ExtractDllDownloadUrl(releaseJson, DllAssetName);
+                    result.ReleaseUrl = UpdateInstaller.SanitizeReleaseUrl(result.ReleaseUrl) ?? string.Empty;
+                    var downloadUrl = ExtractDllDownloadUrl(releaseJson, DllAssetName);
+                    var downloadSha256 = UpdateInstaller.ParseSha256Digest(ExtractDllAssetDigest(releaseJson, DllAssetName));
+                    // Only offer an installable download when it is a release asset of this
+                    // repository with a published SHA-256 digest the installer can verify.
+                    if (UpdateInstaller.IsTrustedDownloadUrl(downloadUrl) && downloadSha256 != null)
+                    {
+                        result.DownloadUrl = downloadUrl;
+                        result.DownloadSha256 = downloadSha256;
+                    }
                     result.UpdateInstalled = _updateInstalled;
                     result.IsPreRelease = ExtractJsonBool(releaseJson, "prerelease");
 
@@ -354,6 +364,27 @@ namespace Emby.M3uEditor.Plugin.Service
                 foreach (var asset in assets.EnumerateArray())
                     if (string.Equals(GetString(asset, "name"), assetName, StringComparison.OrdinalIgnoreCase))
                         return GetString(asset, "browser_download_url");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Returns the GitHub-computed digest (e.g. "sha256:...") of the named release asset.
+        /// </summary>
+        public static string ExtractDllAssetDigest(string json, string assetName)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(assetName))
+                return null;
+
+            using (var document = System.Text.Json.JsonDocument.Parse(json))
+            {
+                System.Text.Json.JsonElement assets;
+                if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                    !document.RootElement.TryGetProperty("assets", out assets) ||
+                    assets.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+                foreach (var asset in assets.EnumerateArray())
+                    if (string.Equals(GetString(asset, "name"), assetName, StringComparison.OrdinalIgnoreCase))
+                        return GetString(asset, "digest");
             }
             return null;
         }

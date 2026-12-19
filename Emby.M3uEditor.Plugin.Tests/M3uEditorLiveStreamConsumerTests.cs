@@ -109,13 +109,42 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData("foreign")]
         [InlineData("Recording_")]
         [InlineData("recording_wrong-case")]
-        public void DvrClose_UnrelatedStopDoesNotAcquireAnonymousOwnership(string consumerId)
+        public void AnonymousOwner_IsNotReleasedByUnrelatedStopWhileOthersAreRegistered(string consumerId)
         {
             using (var stream = CreateLiveStream(new TrackingHttpHandler()))
             {
                 stream.AddConsumer(null);
+                stream.AddConsumer("playback");
                 stream.RemoveConsumer(consumerId);
-                Assert.Equal(consumerId == null ? 0 : 1, stream.ConsumerCount);
+                Assert.Equal(consumerId == null ? 1 : 2, stream.ConsumerCount);
+            }
+        }
+
+        [Theory]
+        [InlineData("423baef38c8346c0b6387ef185b8f269")]
+        [InlineData("/transcoding-temp/a9273d/a9273d.m3u8")]
+        public void TranscodeClose_ReleasesItsAnonymousOpen(string consumerId)
+        {
+            using (var stream = CreateLiveStream(new TrackingHttpHandler()))
+            {
+                stream.AddConsumer(null); // Native transcoder open ignores request.ConsumerId.
+                stream.RemoveConsumer("");
+                Assert.Equal(1, stream.ConsumerCount);
+                stream.RemoveConsumer(consumerId);
+                Assert.Equal(0, stream.ConsumerCount);
+            }
+        }
+
+        [Fact]
+        public void TranscodeClose_DuplicateNamedStopCannotConsumeAnonymousOwner()
+        {
+            using (var stream = CreateLiveStream(new TrackingHttpHandler()))
+            {
+                stream.AddConsumer("playback");
+                stream.AddConsumer(null);
+                stream.RemoveConsumer("playback");
+                stream.RemoveConsumer("playback");
+                Assert.Equal(1, stream.ConsumerCount);
             }
         }
 

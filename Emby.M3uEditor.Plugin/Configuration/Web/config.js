@@ -920,8 +920,11 @@ function (BaseView, loading) {
 
     function updateReleaseLink(view, url) {
         var link = view.querySelector('.updateBannerLink');
-        link.style.display = url ? '' : 'none';
-        if (url) link.href = url;
+        var trusted = typeof url === 'string' &&
+            url.indexOf('https://github.com/Serph91P/m3u-editor-for-emby/') === 0;
+        link.style.display = trusted ? '' : 'none';
+        if (trusted) link.href = url;
+        else link.removeAttribute('href');
     }
 
     function installUpdate(view) {

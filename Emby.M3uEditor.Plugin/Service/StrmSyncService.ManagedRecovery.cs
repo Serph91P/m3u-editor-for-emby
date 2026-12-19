@@ -111,7 +111,7 @@ namespace Emby.M3uEditor.Plugin.Service
                 foreach (var file in transition.Next.Files)
                 {
                     var path = CombineUnderRoot(root, file.RelativePath);
-                    var old = transition.Active?.Files.FirstOrDefault(value =>
+                    var old = transition.Active?.Files?.FirstOrDefault(value =>
                         RecoveryPathComparer.Equals(CombineUnderRoot(root, value.RelativePath), path));
                     var quarantined = old != null && RecoveryFileMatches(CombineUnderRoot(previousFiles, old.RelativePath), old);
                     if (File.Exists(path) && (old == null || quarantined))
@@ -177,7 +177,13 @@ namespace Emby.M3uEditor.Plugin.Service
         private static void ValidateManagedTransition(string root, string mappingUuid, ManagedPublishTransition value)
         {
             Guid id;
-            RequireRecovery(value != null && value.FormatVersion == 1 &&
+            if (value == null)
+            {
+                RequireRecovery(false);
+                return;
+            }
+
+            RequireRecovery(value.FormatVersion == 1 &&
                 string.Equals(value.Root, root, PathComparison) &&
                 string.Equals(value.MappingUuid, mappingUuid, StringComparison.OrdinalIgnoreCase) &&
                 Guid.TryParseExact(value.Id, "N", out id) &&
@@ -338,7 +344,7 @@ namespace Emby.M3uEditor.Plugin.Service
                 .Select(file => CombineUnderRoot(root, file.RelativePath)).Distinct(RecoveryPathComparer))
             {
                 EnsureNoReparsePoint(root, path);
-                var old = value.Active?.Files.FirstOrDefault(file =>
+                var old = value.Active?.Files?.FirstOrDefault(file =>
                     RecoveryPathComparer.Equals(CombineUnderRoot(root, file.RelativePath), path));
                 var next = value.Next.Files.FirstOrDefault(file =>
                     RecoveryPathComparer.Equals(CombineUnderRoot(root, file.RelativePath), path));

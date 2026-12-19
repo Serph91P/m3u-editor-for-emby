@@ -89,7 +89,7 @@ Output: `Emby.M3uEditor.Plugin/out/Emby.M3uEditor.Plugin.dll`
 
 ### Release tooling safeguards (repository root)
 
-Use Node.js 22 (CI pins 22.23.2) and pnpm 10.34.9 as selected by
+Use Node.js 26.13 or newer (CI pins 26.15.1) and pnpm 10.34.9 as selected by
 `package.json`'s `packageManager`. CI uses the pinned official pnpm setup
 action before Node's pnpm-store cache. The root release tooling uses only
 `pnpm-lock.yaml`, not an npm lockfile.
@@ -108,6 +108,10 @@ Release safeguards also build fresh disposable linked Git worktrees and verify
 that an injected real test failure prevents DLL publication. The release loader
 smoke invokes no prepare or publish hooks. See
 [`scripts/release/SECURITY.md`](scripts/release/SECURITY.md) for audit policy.
+
+CI runs on pull requests and on pushes to `main` and `develop`. It splits these
+safeguards into parallel jobs with `scripts/release/tests/run-shard.sh`. The
+required `Build & Test` check passes only if every part succeeded.
 
 Successful CI releases explicitly call the reusable manifest workflow with the
 same source SHA. Manual manifest dispatch and human release events remain

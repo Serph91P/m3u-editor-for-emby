@@ -519,6 +519,74 @@ namespace Emby.M3uEditor.Plugin.Tests
         }
 
         [Fact]
+        public async Task TestConnectionAsync_ForeignUrlWithoutCredentials_DoesNotSendStoredCredentials()
+        {
+            var handler = new FakeHttpHandler();
+            using (var httpClient = new HttpClient(handler))
+            {
+                var result = await M3uEditorApi.TestConnectionAsync(
+                    new TestXtreamConnection { Url = "https://other.example" },
+                    new PluginConfiguration
+                    {
+                        BaseUrl = "https://editor.example/",
+                        Username = "saved-account",
+                        Password = "saved-credential"
+                    },
+                    httpClient,
+                    CancellationToken.None);
+
+                Assert.False(result.Success);
+                Assert.Empty(handler.ReceivedUrls);
+            }
+        }
+
+        [Fact]
+        public async Task TestConnectionAsync_SavedUrlWithoutCredentials_UsesStoredCredentials()
+        {
+            var handler = new FakeHttpHandler();
+            handler.RespondWith("player_api.php?username=", "{\"user_info\":{\"auth\":1}}");
+            using (var httpClient = new HttpClient(handler))
+            {
+                var result = await M3uEditorApi.TestConnectionAsync(
+                    new TestXtreamConnection { Url = "https://editor.example" },
+                    new PluginConfiguration
+                    {
+                        BaseUrl = "https://editor.example/",
+                        Username = "saved-account",
+                        Password = "saved-credential"
+                    },
+                    httpClient,
+                    CancellationToken.None);
+
+                Assert.True(result.Success);
+                Assert.StartsWith(
+                    "https://editor.example/player_api.php?username=saved-account",
+                    Assert.Single(handler.ReceivedUrls));
+            }
+        }
+
+        [Theory]
+        [InlineData("ftp://editor.example")]
+        [InlineData("file:///etc/passwd")]
+        [InlineData("editor.example")]
+        public async Task TestConnectionAsync_NonHttpUrl_IsRejectedWithoutRequest(string url)
+        {
+            var handler = new FakeHttpHandler();
+            using (var httpClient = new HttpClient(handler))
+            {
+                var result = await M3uEditorApi.TestConnectionAsync(
+                    new TestXtreamConnection { Url = url, Username = "account", Password = "credential" },
+                    new PluginConfiguration(),
+                    httpClient,
+                    CancellationToken.None);
+
+                Assert.False(result.Success);
+                Assert.Contains("http", result.Message);
+                Assert.Empty(handler.ReceivedUrls);
+            }
+        }
+
+        [Fact]
         public async Task LiveTvStream_SameOriginRedirect_FollowsAndCopiesPayload()
         {
             const string payload = "redirected-live-stream";

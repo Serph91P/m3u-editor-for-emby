@@ -71,7 +71,9 @@ The settings page includes a probe coverage check.
 - Managed publishing status, reconcile, rollback, and pagination
 - Sanitized plugin log download
 - Stable and beta update channels
-- In-place update installation and Emby restart prompt
+- In-place update installation and Emby restart prompt. The installer only
+  accepts this repository's GitHub release asset and verifies its published
+  SHA-256 digest before replacing the DLL.
 
 ## Installation
 

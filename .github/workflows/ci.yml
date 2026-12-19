@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - main
-      - 'feature/**'
-      - 'fix/**'
-      - 'copilot/**'
       - develop
   pull_request:
     branches:
@@ -15,34 +12,16 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  actions: read
 
 jobs:
-  build-and-test:
-    name: Build & Test
+  plugin:
+    name: Plugin
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v6
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-
-      - name: Setup Node.js for release safeguards
-        uses: actions/setup-node@v6
         with:
-          node-version: '22.23.2'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install and audit release tooling
-        run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm run audit:release
-
-      - name: Install offline reporter tooling
-        run: npm --prefix tests/e2e ci --ignore-scripts
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
@@ -73,9 +52,6 @@ jobs:
       - name: Verify Emby runtime compatibility
         run: bash scripts/test-emby-runtime-compatibility.sh
 
-      - name: Test release safeguards
-        run: python3 -m unittest discover -s scripts/release/tests
-
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -83,13 +59,75 @@ jobs:
           name: test-results
           path: '**/*.trx'
 
-  codeql:
-    name: CodeQL Security Analysis
+  release-safeguards:
+    name: Release safeguards (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [contracts, source-build, recovery-runner, recovery-artifacts, recovery-rest]
     runs-on: ubuntu-latest
-    needs: build-and-test
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node.js for release safeguards
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.15.1'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install and audit release tooling
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run audit:release
+
+      - name: Install offline reporter tooling
+        run: npm --prefix tests/e2e ci --ignore-scripts
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test release safeguards
+        run: scripts/release/tests/run-shard.sh ${{ matrix.shard }}
+
+  # Required check and release gate. It must always run: GitHub treats a skipped
+  # required check as passed.
+  build-and-test:
+    name: Build & Test
+    needs: [plugin, release-safeguards]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require every part to have succeeded
+        env:
+          PLUGIN_RESULT: ${{ needs.plugin.result }}
+          SAFEGUARDS_RESULT: ${{ needs.release-safeguards.result }}
+        run: |
+          echo "plugin: $PLUGIN_RESULT, release safeguards: $SAFEGUARDS_RESULT"
+          test "$PLUGIN_RESULT" = success
+          test "$SAFEGUARDS_RESULT" = success
+
+  codeql:
+    name: CodeQL Security Analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
@@ -119,6 +157,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Dependency Review
         uses: actions/dependency-review-action@v4
@@ -152,7 +192,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '22.23.2'
+          node-version: '26.15.1'
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - name: Setup .NET for release artifact build
