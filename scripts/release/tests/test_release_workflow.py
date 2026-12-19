@@ -1,6 +1,8 @@
 import os
+import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -36,7 +38,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_release_uses_locked_install_and_fixed_compatible_node(self):
         self.assertIn("node-version: '26.15.1'", CI)
         self.assertIn("pnpm install --frozen-lockfile --ignore-scripts", CI)
-        build = CI.split("  build-and-test:", 1)[1].split("  codeql:", 1)[0]
+        build = CI.split("  release-safeguards:", 1)[1].split("  build-and-test:", 1)[0]
         release = CI.split("  release:", 1)[1]
         for job in (build, release):
             self.assertIn("pnpm install --frozen-lockfile --ignore-scripts", job)
@@ -45,6 +47,28 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertLess(build.index("pnpm run audit:release"), build.index("Test release safeguards"))
         self.assertNotIn("pnpm install --frozen-lockfile --ignore-scripts || npm install", CI)
         self.assertIn('"node": ">=26.13.0 <27"', (ROOT / "package.json").read_text())
+
+    def test_required_check_fails_unless_every_part_succeeded(self):
+        gate = CI.split("  build-and-test:", 1)[1].split("  codeql:", 1)[0]
+        self.assertIn("name: Build & Test\n", gate)
+        self.assertIn("needs: [plugin, release-safeguards]", gate)
+        self.assertIn("if: always()", gate)
+        self.assertIn("${{ needs.plugin.result }}", gate)
+        self.assertIn("${{ needs.release-safeguards.result }}", gate)
+        script = textwrap.dedent(gate.split("run: |\n", 1)[1])
+        for plugin in ("success", "failure", "cancelled", "skipped"):
+            for safeguards in ("success", "failure", "cancelled", "skipped"):
+                with self.subTest(plugin=plugin, safeguards=safeguards):
+                    result = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                                            env={**os.environ, "PLUGIN_RESULT": plugin, "SAFEGUARDS_RESULT": safeguards})
+                    self.assertEqual(plugin == safeguards == "success", result.returncode == 0)
+
+    def test_ci_runs_every_release_safeguard_shard(self):
+        runner = (ROOT / "scripts/release/tests/run-shard.sh").read_text()
+        shards = re.findall(r"^  ([a-z-]+)\)", runner, re.M)
+        listed = re.search(r"shard: \[([^]]+)\]", CI).group(1).split(", ")
+        self.assertEqual(sorted(shards), sorted(listed))
+        self.assertIn("run-shard.sh ${{ matrix.shard }}", CI)
 
     def test_release_is_not_dispatchable_or_pr_triggered(self):
         self.assertNotIn("workflow_dispatch", CI)
