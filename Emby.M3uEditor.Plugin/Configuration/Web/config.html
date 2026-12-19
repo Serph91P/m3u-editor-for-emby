@@ -454,12 +454,12 @@
                     </div>
                     <div class="inputContainer">
                         <input class="txtLiveTvTunerCount" type="text" is="emby-input"
-                               label="Max simultaneous tuner streams (optional)"
+                               label="Fallback stream limit (optional)"
                                inputmode="numeric"
-                               placeholder="Blank for legacy behavior" />
+                               placeholder="Blank keeps the current Emby tuner count" />
                         <div class="fieldDescription">
-                            Optional override for m3u-editor tuner count when legacy behaviour would otherwise apply.
-                            Leave blank to keep existing legacy behavior.
+                            The limit reported by m3u-editor is always applied automatically. This value is only used
+                            while m3u-editor does not report one. Viewers of the same channel share one slot.
                         </div>
                     </div>
                     <button class="btnImportXtreamLimit raised button-secondary" is="emby-button" type="button" style="margin-top:0.5em;">

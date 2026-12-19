@@ -70,6 +70,15 @@ After the fix all twelve cycles pass. This is an offline native lifecycle
 reproduction, not a running authenticated DVR server, MPEG-TS decoder, scheduled
 timer, active peer decoder or physical-device acceptance test.
 
+### The transcoder has the same identity mismatch
+
+`EncodingCommon.AcquireResources` opens a live stream with `ConsumerId` but no
+`PlaySessionId`, so the plugin receives `AddConsumer(null)`. After ffmpeg fails or
+ends, `EncodingJobInfo.DisposeLiveStream` closes with the play session ID, or the
+output path when there is none. A named close therefore releases a null registration
+when it is the stream's only one. Each ID can do this once, and a named owner is
+never released. `TranscodeCloseIdentity` covers the registry side of this path.
+
 ### PlaybackInfo replacement is not another open
 
 The same official 4.10.2.0 assemblies contain a separate path:
@@ -195,4 +204,7 @@ HTTP, HLS, native TS transport, browser/iOS/Android TV player, proxy-sharing or
 production acceptance. Probe/playback membership tests are not transport probes.
 Those user paths remain separate integration/device checks.
 `EnableStreamSharing` remains false; upstream sharing is the backend/proxy's
-responsibility.
+responsibility. The plugin therefore re-implements `ITunerHost.GetChannelStream`,
+the call `EmbyTV` makes, and counts distinct channels instead of registered opens.
+`ChannelAdmission` covers this path; the other capacity tests call the native
+`BaseTunerHost` method directly and keep its per-open counting.

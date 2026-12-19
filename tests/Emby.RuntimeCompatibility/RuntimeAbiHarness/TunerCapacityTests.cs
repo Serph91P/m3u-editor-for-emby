@@ -23,14 +23,17 @@ namespace Emby.RuntimeCompatibility
 
             // Only channel discovery is prefilled; admission and the plugin's deferred open are real.
             var channelType = controller.GetType("MediaBrowser.Controller.LiveTv.ChannelInfo", true);
-            var channel = Activator.CreateInstance(channelType);
-            NativePlaybackFixture.Set(channel, "Id", "44");
-            NativePlaybackFixture.Set(channel, "Number", "44");
             var cacheField = baseHost.GetField("_channelCache", Instance);
             var cache = Activator.CreateInstance(cacheField.FieldType);
             var entry = Activator.CreateInstance(cacheField.FieldType.GetGenericArguments()[1], true);
             var channels = Activator.CreateInstance(typeof(List<>).MakeGenericType(channelType));
-            channels.GetType().GetMethod("Add").Invoke(channels, new[] { channel });
+            foreach (var id in new[] { "44", "45", "46", "47" })
+            {
+                var channel = Activator.CreateInstance(channelType);
+                NativePlaybackFixture.Set(channel, "Id", id);
+                NativePlaybackFixture.Set(channel, "Number", id);
+                channels.GetType().GetMethod("Add").Invoke(channels, new[] { channel });
+            }
             entry.GetType().GetField("Channels").SetValue(entry, channels);
             cache.GetType().GetMethod("TryAdd").Invoke(cache, new object[] { "synthetic-tuner", entry });
             cacheField.SetValue(_host, cache);
@@ -64,6 +67,45 @@ namespace Emby.RuntimeCompatibility
             catch (Exception exception) when (full && exception.GetBaseException().GetType().Name == "LiveTvConflictException")
             {
                 Console.WriteLine("Native BaseTunerHost: fourth open rejected at original TunerCount=3.");
+            }
+        }
+
+        // EmbyTV calls tuner hosts through ITunerHost, where the plugin counts distinct channels.
+        private void ChannelAdmission(ServerAssemblyLoadContext context, Assembly plugin)
+        {
+            var (native, tuner) = ConfigureTuner(context, plugin);
+            var config = plugin.GetType("Emby.M3uEditor.Plugin.Plugin", true).GetProperty("Instance").GetValue(null);
+            config = config.GetType().GetProperty("Configuration").GetValue(config);
+            // Without a server address there is no reported limit, so TunerCount=3 applies offline.
+            NativePlaybackFixture.Set(config, "BaseUrl", "");
+            var method = native.DeclaringType.Assembly.GetType("MediaBrowser.Controller.LiveTv.ITunerHost", true)
+                .GetMethods().Single(m => m.Name == "GetChannelStream" && m.GetParameters().Length == 6);
+            var streams = (IList)Activator.CreateInstance(method.GetParameters()[4].ParameterType);
+            void Open(string channel)
+            {
+                var task = (Task)method.Invoke(_host, new object[] { tuner, null, channel, null, streams, CancellationToken.None });
+                task.GetAwaiter().GetResult();
+                var opened = NativePlaybackFixture.Get(task, "Result");
+                Require(opened != null, "Channel admission returned no stream");
+                streams.Add(opened);
+            }
+            try
+            {
+                for (var i = 0; i < 5; i++) Open("44");
+                Open("45");
+                Open("46");
+                try
+                {
+                    Open("47");
+                    Require(false, "Fourth distinct channel was admitted at limit three");
+                }
+                catch (Exception ex) when (ex.GetBaseException().GetType().Name == "LiveTvConflictException") { }
+                Open("45");
+                Console.WriteLine("ITunerHost admission: repeated opens share a slot, fourth distinct channel rejected.");
+            }
+            finally
+            {
+                foreach (var stream in streams) ((IDisposable)stream).Dispose();
             }
         }
 
