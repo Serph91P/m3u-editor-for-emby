@@ -109,7 +109,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 if (args[0] == "setup-empty-previous") first.Items.Clear();
                 Require((await service.PublishManagedMappingAsync(first, CancellationToken.None)).Success);
                 Require((await service.PublishManagedMappingAsync(second, CancellationToken.None)).Success);
-                File.WriteAllText(Path.Combine(root, "foreign.sentinel"), "untouched");
+                File.WriteAllText(Path.Join(root, "foreign.sentinel"), "untouched");
                 Require(handler.ReceivedUrls.Count == 0, "HTTP is forbidden");
                 Verify(root);
                 return 0;
@@ -141,7 +141,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             Require(publish.Success, publish.Error);
             if (args[0] == "crash" || args[0] == "case-crash" || args[0] == "recover-crash") throw new Exception("Crash hook not reached");
             Verify(root);
-            Require(File.ReadAllText(Path.Combine(root, "foreign.sentinel")) == "untouched");
+            Require(File.ReadAllText(Path.Join(root, "foreign.sentinel")) == "untouched");
             return 0;
         }
 
@@ -176,10 +176,10 @@ namespace Emby.M3uEditor.Plugin.Tests
 
         internal static void VerifyManifest(string root, string name)
         {
-            var metadata = Path.Combine(root, ".m3u-editor-for-emby");
+            var metadata = Path.Join(root, ".m3u-editor-for-emby");
             {
-                using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(metadata, name + ".json")));
-                var filesRoot = name == "active" ? root : Path.Combine(metadata, "previous-files");
+                using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Join(metadata, name + ".json")));
+                var filesRoot = name == "active" ? root : Path.Join(metadata, "previous-files");
                 var expected = manifest.RootElement.GetProperty("Files").EnumerateArray()
                     .Select(file => file.GetProperty("RelativePath").GetString()).OrderBy(path => path).ToArray();
                 var actual = (Directory.Exists(filesRoot) ? Directory.GetFiles(filesRoot, "*", SearchOption.AllDirectories) : Array.Empty<string>())
@@ -189,7 +189,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 Require(expected.SequenceEqual(actual), "Unexpected or missing generation files");
                 foreach (var file in manifest.RootElement.GetProperty("Files").EnumerateArray())
                 {
-                    var bytes = File.ReadAllBytes(Path.Combine(filesRoot, file.GetProperty("RelativePath").GetString()));
+                    var bytes = File.ReadAllBytes(Path.Join(filesRoot, file.GetProperty("RelativePath").GetString()));
                     Require(bytes.LongLength == file.GetProperty("Length").GetInt64());
                     Require(Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() == file.GetProperty("Sha256").GetString());
                 }

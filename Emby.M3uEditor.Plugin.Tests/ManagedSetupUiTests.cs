@@ -81,13 +81,13 @@ namespace Emby.M3uEditor.Plugin.Tests
         {
             var root = FindRepositoryRoot();
             var harnessPath = Path.Join(root, "Emby.M3uEditor.Plugin.Tests", "Issue85UiHarness.js");
-            var temporaryDirectory = Path.Combine(Path.GetTempPath(), "m3u-editor-managed-cache-ui-" + Guid.NewGuid().ToString("N"));
+            var temporaryDirectory = Path.Join(Path.GetTempPath(), "m3u-editor-managed-cache-ui-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temporaryDirectory);
             try
             {
                 var assembly = typeof(Plugin).Assembly;
-                var htmlPath = Path.Combine(temporaryDirectory, "config.html");
-                var javascriptPath = Path.Combine(temporaryDirectory, "config.js");
+                var htmlPath = Path.Join(temporaryDirectory, "config.html");
+                var javascriptPath = Path.Join(temporaryDirectory, "config.js");
                 CopyEmbeddedResource(assembly, "Emby.M3uEditor.Plugin.Configuration.Web.config.html", htmlPath);
                 CopyEmbeddedResource(assembly, "Emby.M3uEditor.Plugin.Configuration.Web.config.js", javascriptPath);
 

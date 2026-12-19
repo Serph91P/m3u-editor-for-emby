@@ -16,20 +16,20 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData(true)]
         public void NativeHttpSource_RequiresOneExactVariantOfTheAnchoredEpisode(bool ambiguous)
         {
-            var root = Path.Combine(TempDir.Path, "variants");
-            Directory.CreateDirectory(Path.Combine(root, ".m3u-editor-for-emby"));
+            var root = Path.Join(TempDir.Path, "variants");
+            Directory.CreateDirectory(Path.Join(root, ".m3u-editor-for-emby"));
             var selectedUrl = "https://editor.example.test/series/synthetic-user/synthetic-password/2.mkv?proxy=true";
             var entries = Enumerable.Range(1, 2).Select(number =>
             {
                 var content = (ambiguous || number == 2 ? selectedUrl : "https://editor.example.test/series/synthetic-user/synthetic-password/1.mkv?proxy=true") + "\n";
                 var relative = "Variant" + number + ".strm";
-                File.WriteAllText(Path.Combine(root, relative), content);
+                File.WriteAllText(Path.Join(root, relative), content);
                 string hash;
                 using (var sha = SHA256.Create())
                     hash = string.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(content)).Select(value => value.ToString("x2")));
                 return new { RelativePath = relative, Sha256 = hash, CanonicalId = "episode-1", VariantKey = "variant-" + number };
             }).ToArray();
-            File.WriteAllText(Path.Combine(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new
+            File.WriteAllText(Path.Join(root, ".m3u-editor-for-emby", "active.json"), JsonSerializer.Serialize(new
             {
                 FormatVersion = 1,
                 MappingUuid = "123e4567-e89b-12d3-a456-426614174000",
@@ -38,7 +38,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             }));
 
             var resolved = new ManagedPlaybackIdentityResolver().TryResolvePlayback(
-                new[] { root }, selectedUrl, true, Path.Combine(root, "Variant1.strm"), out var identity);
+                new[] { root }, selectedUrl, true, Path.Join(root, "Variant1.strm"), out var identity);
 
             Assert.Equal(!ambiguous, resolved);
             if (ambiguous) Assert.Null(identity);
@@ -56,8 +56,8 @@ namespace Emby.M3uEditor.Plugin.Tests
         [InlineData("file_url")]
         public void NativeHttpSource_WithoutExactOwnedEvidence_FailsClosed(string mutation)
         {
-            var root = Path.Combine(TempDir.Path, "managed");
-            var path = Path.Combine(root, "Episode.strm");
+            var root = Path.Join(TempDir.Path, "managed");
+            var path = Path.Join(root, "Episode.strm");
             const string url = "https://editor.example.test/series/synthetic-user/synthetic-password/1.mkv?proxy=true";
             var content = url + "\n";
             Directory.CreateDirectory(root);
@@ -66,9 +66,9 @@ namespace Emby.M3uEditor.Plugin.Tests
             using (var sha = SHA256.Create())
                 hash = string.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(content)).Select(value => value.ToString("x2")));
             var entry = new { RelativePath = "Episode.strm", Sha256 = hash, Length = (long)Encoding.UTF8.GetByteCount(content), CanonicalId = "episode-1", VariantKey = "variant-A" };
-            var metadata = Path.Combine(root, ".m3u-editor-for-emby");
+            var metadata = Path.Join(root, ".m3u-editor-for-emby");
             Directory.CreateDirectory(metadata);
-            var manifest = Path.Combine(metadata, "active.json");
+            var manifest = Path.Join(metadata, "active.json");
             File.WriteAllText(manifest, JsonSerializer.Serialize(new
             {
                 FormatVersion = 1,
@@ -81,7 +81,7 @@ namespace Emby.M3uEditor.Plugin.Tests
             if (mutation == "file_url") selected = new Uri(path).AbsoluteUri;
             if (mutation == "foreign_item")
             {
-                path = Path.Combine(TempDir.Path, "foreign.strm");
+                path = Path.Join(TempDir.Path, "foreign.strm");
                 File.WriteAllText(path, content);
             }
             if (mutation == "tampered_bytes")

@@ -543,9 +543,10 @@ namespace Emby.M3uEditor.Plugin.Tests
                 new { Id = "case_13", Dimensions = new[] { new[] { 1400, 1400 }, new[] { 960, 540 } } },
             };
 
+            var xml = new StringBuilder();
             foreach (var testCase in cases)
             {
-                var xml = new StringBuilder();
+                xml.Clear();
                 xml.Append("<tv><programme start=\"20250101120000 +0000\" stop=\"20250101130000 +0000\" channel=\"");
                 xml.Append(testCase.Id);
                 xml.Append("\">");
@@ -597,9 +598,8 @@ namespace Emby.M3uEditor.Plugin.Tests
             Assert.Equal("https://example.com/duplicate.jpg", duplicate.ImageUrl);
             Assert.Equal("https://example.com/duplicate.jpg", duplicate.BackdropImageUrl);
 
-            foreach (var channelId in new[] { "alternatives", "conflict" })
+            foreach (var program in new[] { "alternatives", "conflict" }.Select(channelId => Assert.Single(programs[channelId])))
             {
-                var program = Assert.Single(programs[channelId]);
                 Assert.Null(program.ImageUrl);
             }
             var typed = Assert.Single(programs["typed"]);
@@ -754,10 +754,8 @@ namespace Emby.M3uEditor.Plugin.Tests
 </tv>";
 
             var programs = Parse(xml);
-            foreach (var channelId in new[] { "first", "last" })
+            foreach (var program in new[] { "first", "last" }.Select(channelId => Assert.Single(programs[channelId])))
             {
-                var program = Assert.Single(programs[channelId]);
-
                 Assert.Null(program.ImageUrl);
                 Assert.Null(program.BackdropImageUrl);
             }
@@ -772,9 +770,8 @@ namespace Emby.M3uEditor.Plugin.Tests
 </tv>";
 
             var programs = Parse(xml);
-            foreach (var channelId in new[] { "valid-first", "valid-last" })
+            foreach (var program in new[] { "valid-first", "valid-last" }.Select(channelId => Assert.Single(programs[channelId])))
             {
-                var program = Assert.Single(programs[channelId]);
                 Assert.Null(program.ImageUrl);
                 Assert.Equal("https://example.com/valid.jpg", program.BackdropImageUrl);
             }
@@ -823,9 +820,8 @@ namespace Emby.M3uEditor.Plugin.Tests
 </tv>";
 
             var programs = Parse(xml);
-            foreach (var channelId in new[] { "first", "last" })
+            foreach (var program in new[] { "first", "last" }.Select(channelId => Assert.Single(programs[channelId])))
             {
-                var program = Assert.Single(programs[channelId]);
                 Assert.Equal("https://example.com/valid.jpg", program.ImageUrl);
                 Assert.Equal(400, program.ImageWidth);
                 Assert.Equal(600, program.ImageHeight);
