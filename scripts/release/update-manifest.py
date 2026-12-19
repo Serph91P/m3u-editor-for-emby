@@ -42,6 +42,7 @@ import os
 import re
 import sys
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -110,9 +111,9 @@ def parse_semver(tag: str) -> tuple[int, int, int, str | None] | None:
     )
 
 
-def to_emby_version(major: int, minor: int, patch: int, pre: str | None) -> str:
-    """Use the DLL core for shared releases; preserve legacy catalog coordinates."""
-    if pre is None or (major, minor, patch) >= (1, 7, 3):
+def to_emby_version(major: int, minor: int, patch: int, pre: str | None, sole: bool = False) -> str:
+    """Match the DLL version X.Y.Z.0; several betas of one core keep legacy X.Y.Z.N."""
+    if pre is None or sole:
         return f"{major}.{minor}.{patch}.0"
     n = 1
     m = re.search(r"\.(\d+)$", pre)
@@ -145,7 +146,7 @@ def md5_of_url(url: str, token: str) -> str:
     return h.hexdigest()
 
 
-def build_version_entry(release: dict, token: str) -> dict | None:
+def build_version_entry(release: dict, token: str, sole: bool = False) -> dict | None:
     tag = release.get("tag_name", "")
     parsed = parse_semver(tag)
     if not parsed:
@@ -168,7 +169,7 @@ def build_version_entry(release: dict, token: str) -> dict | None:
     md5 = md5_of_url(api_url, token)
 
     return {
-        "version": to_emby_version(major, minor, patch, pre),
+        "version": to_emby_version(major, minor, patch, pre, sole),
         "changelog": (release.get("body") or "").strip(),
         "targetAbi": TARGET_ABI,
         "sourceUrl": source_url,
@@ -226,9 +227,11 @@ def main() -> int:
     releases = [r for r in releases if not r.get("draft")]
     print(f"  {len(releases)} non-draft releases", file=sys.stderr)
 
+    cores = Counter(parsed[:3] for r in releases if (parsed := parse_semver(r.get("tag_name", ""))))
     entries: list[dict] = []
     for r in releases:
-        e = build_version_entry(r, token)
+        parsed = parse_semver(r.get("tag_name", ""))
+        e = build_version_entry(r, token, sole=parsed is not None and cores[parsed[:3]] == 1)
         if e:
             entries.append(e)
 

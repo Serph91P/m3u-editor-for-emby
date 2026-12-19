@@ -32,7 +32,8 @@ namespace Emby.M3uEditor.Plugin.Service
         public int AlreadyCleanChannels { get; set; }
     }
 
-    public class M3uEditorTunerHost : BaseTunerHost
+    // ITunerHost is listed again so Emby's interface calls reach the per-channel admission below.
+    public class M3uEditorTunerHost : BaseTunerHost, ITunerHost
     {
         internal const string TunerType = "m3u-editor";
         internal const string StableTunerId = "b7e3c4a1-9f2d-4e8b-a5c6-d1f0e2b3c4a5";
@@ -46,6 +47,8 @@ namespace Emby.M3uEditor.Plugin.Service
         };
 
         private static volatile M3uEditorTunerHost _instance;
+
+        private static readonly UpstreamStreamLimit UpstreamLimit = new UpstreamStreamLimit(FetchUpstreamLimitAsync);
 
         private readonly IServerApplicationHost _applicationHost;
 
@@ -646,6 +649,67 @@ namespace Emby.M3uEditor.Plugin.Service
             }
 
             return Task.FromResult(new List<MediaSourceInfo> { mediaSource });
+        }
+
+        // Emby counts every registered open. m3u-editor shares one upstream stream between all
+        // viewers of a channel, so only distinct channels may count against its limit.
+        async Task<ILiveStream> ITunerHost.GetChannelStream(
+            TunerHostInfo tuner, MediaBrowser.Controller.Entities.BaseItem dbChannel,
+            string tunerChannelId, string streamId, List<ILiveStream> currentLiveStreams,
+            CancellationToken cancellationToken)
+        {
+            var config = Plugin.Instance.Configuration;
+            var limit = await UpstreamLimit.GetAsync(config, false, cancellationToken).ConfigureAwait(false)
+                ?? tuner.TunerCount;
+            if (!CanOpenChannel(tuner.Id, tunerChannelId, currentLiveStreams, limit))
+            {
+                limit = await UpstreamLimit.GetAsync(config, true, cancellationToken).ConfigureAwait(false)
+                    ?? tuner.TunerCount;
+                if (!CanOpenChannel(tuner.Id, tunerChannelId, currentLiveStreams, limit))
+                {
+                    Logger.Warn("Live TV limit of {0} channel(s) reached; open channels: {1}", limit,
+                        string.Join(", ", OccupiedChannels(tuner.Id, currentLiveStreams)));
+                    throw new LiveTvConflictException(
+                        (tuner.FriendlyName ?? tuner.Type) + " simultaneous stream limit has been reached.");
+                }
+            }
+
+            // Admission is decided above; an empty list keeps Emby from counting the opens again.
+            return await GetChannelStream(
+                tuner, dbChannel, tunerChannelId, streamId, new List<ILiveStream>(), cancellationToken).ConfigureAwait(false);
+        }
+
+        internal static bool CanOpenChannel(
+            string tunerId, string tunerChannelId, IEnumerable<ILiveStream> currentLiveStreams, int limit)
+        {
+            if (limit <= 0) return true;
+            var occupied = OccupiedChannels(tunerId, currentLiveStreams);
+            return occupied.Count < limit || occupied.Contains(ChannelKey(tunerChannelId));
+        }
+
+        private static HashSet<string> OccupiedChannels(string tunerId, IEnumerable<ILiveStream> currentLiveStreams)
+        {
+            return new HashSet<string>(
+                (currentLiveStreams ?? Enumerable.Empty<ILiveStream>())
+                    .Where(stream => string.Equals(stream.TunerHostId, tunerId, StringComparison.OrdinalIgnoreCase))
+                    .Select(stream => stream is M3uEditorLiveStream own ? ChannelKey(own.SourceId) : stream.UniqueId),
+                StringComparer.Ordinal);
+        }
+
+        // "m3u-editor_42" (Emby channel), "xtream_live_42" (media source) and "42" are the same channel.
+        private static string ChannelKey(string id)
+        {
+            return id == null ? string.Empty : id.Substring(id.LastIndexOf('_') + 1);
+        }
+
+        private static async Task<int?> FetchUpstreamLimitAsync(PluginConfiguration config)
+        {
+            using (var httpClient = Plugin.CreateHttpClient(5))
+            {
+                var result = await new Client.M3uEditorClient(httpClient).TestConnectionWithMetadataAsync(
+                    config.BaseUrl, config.Username, config.Password, CancellationToken.None).ConfigureAwait(false);
+                return result.MaxConnections;
+            }
         }
 
         protected override Task<ILiveStream> GetChannelStream(

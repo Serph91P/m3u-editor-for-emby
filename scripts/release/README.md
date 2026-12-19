@@ -15,10 +15,15 @@ other branch blocks new publication; rerun its owning branch first. Do not rerun
 pre-transition workflows after enabling the shared sequence: those old workflow
 definitions do not cooperate with the shared concurrency group.
 
-Legacy releases through `v1.7.2` retain their tags, notes and assets. Fresh betas
-are held until the exact `v1.7.3` stable tag, published release and channel notes
-are verified. Then, e.g. `v1.7.4-beta.1`, `v1.7.5-beta.1`, `v1.7.6`: each uses
-a different numeric core. Stable notes cover the previous stable through the
+A release belongs to the shared sequence when its source sets `releaseSequence` in
+`.releaserc.json`. All others are legacy, including betas such as `v1.7.3-beta.1`
+published before the switch, and retain their tags, notes and assets. The first
+shared release must be stable and takes the next patch above the highest legacy
+release: `v1.7.4` after `v1.7.3-beta.2`, or `v1.8.1` after `v1.8.0-beta.1`. Fresh
+betas are held until its tag, published release and channel notes are verified.
+Then, e.g. after `v1.7.4`: `v1.7.5-beta.1`, `v1.7.6-beta.1`, `v1.7.7`; each uses a
+different numeric core. The catalog gives every release with its own core the DLL
+version `X.Y.Z.0`; only legacy betas that share a core keep `X.Y.Z.N`. Stable notes cover the previous stable through the
 cumulative promotion; beta notes start from the newest reachable published build.
 
 ## Required authority and source

@@ -458,7 +458,34 @@ test('shared sequence: live main advance during final global read leaves release
   } finally { await f.close(); await http.close(); }
 });
 
-test('shared sequence: hold develop until stable 1.7.3, then recover and promote cumulatively', { timeout: 180000 }, async () => {
+test('shared sequence: release sources, not version numbers, separate legacy from shared releases', async () => {
+  const f = await fixture('develop');
+  try {
+    const { sequenceState } = await import('../release.mjs');
+    const cfg = JSON.parse(await readFile(join(f.cwd, '.releaserc.json'), 'utf8'));
+    git(f.cwd, 'rm', '-q', '.releaserc.json'); git(f.cwd, 'commit', '-m', 'chore: source without release config');
+    const ancient = git(f.cwd, 'rev-parse', 'HEAD');
+    await writeFile(join(f.cwd, '.releaserc.json'), JSON.stringify({ ...cfg, releaseSequence: 'shared-patch' }));
+    git(f.cwd, 'add', '.'); git(f.cwd, 'commit', '-m', 'fix: enable shared sequence');
+    const enabled = git(f.cwd, 'rev-parse', 'HEAD');
+    const state = (...tags) => {
+      for (const tag of git(f.cwd, 'tag').split('\n').filter(Boolean)) git(f.cwd, 'tag', '-d', tag);
+      return sequenceState(f.cwd, tags.map(([tag, source]) => { git(f.cwd, 'tag', tag, source); return [tag, source]; }), []);
+    };
+    const legacy = [['v1.6.0', ancient], ['v1.7.2', f.stable], ['v1.7.3-beta.1', f.source], ['v1.7.3-beta.2', f.source], ['v1.8.0-beta.1', f.source]];
+    assert.equal(state(...legacy).transition, undefined);
+    const full = state(...legacy, ['v1.8.1', enabled], ['v1.8.2-beta.1', enabled], ['v1.8.3', enabled]);
+    assert.equal(full.transition.tag, 'v1.8.1');
+    assert.equal(full.entries[0].tag, 'v1.8.3');
+    assert.throws(() => state(...legacy, ['v1.8.1-beta.1', enabled]), /must start with a stable release/);
+    assert.throws(() => state(...legacy, ['v1.8.0', enabled]), /reserve numeric core 1\.8\.0/);
+    assert.throws(() => state(...legacy, ['v1.7.3', enabled]), /Legacy release v1\.8\.0-beta\.1 outranks/);
+    assert.throws(() => state(...legacy, ['v1.8.1', enabled], ['v1.8.2-beta.2', enabled]), /Invalid shared sequence tag/);
+    assert.throws(() => state(...legacy, ['v1.8.1', enabled], ['v1.8.2-beta.1', enabled], ['v1.8.2', enabled]), /reserve numeric core 1\.8\.2/);
+  } finally { await f.close(); }
+});
+
+test('shared sequence: hold develop after legacy betas until the stable transition, then recover and promote cumulatively', { timeout: 180000 }, async () => {
   const listing = {};
   const f = await fixture('develop', true), http = await githubFixture({ operation: 'create', after: false, status: 500 }, listing);
   try {
@@ -467,12 +494,13 @@ test('shared sequence: hold develop until stable 1.7.3, then recover and promote
     const run = (branch, overrides = {}) => runRelease({ cwd: f.cwd, github, env: {
       ...runnerEnv(f), GITHUB_REF_NAME: branch, GITHUB_REF: `refs/heads/${branch}`, GITHUB_SHA: git(f.cwd, 'rev-parse', 'HEAD'), ...overrides,
     } });
-    for (const [name, channel, branch] of [['v1.7.2', null, 'main'], ['v1.7.2-beta.7', 'develop', 'develop']]) {
+    for (const [name, channel, branch] of [['v1.7.2', null, 'main'], ['v1.7.3-beta.1', 'develop', 'develop'], ['v1.7.3-beta.2', 'develop', 'develop'], ['v1.8.0-beta.1', 'develop', 'develop']]) {
       git(f.cwd, 'tag', name, f.stable);
       git(f.cwd, 'notes', `--ref=semantic-release-${name}`, 'add', '-m', JSON.stringify({ channels: [channel] }), name);
       git(f.cwd, 'push', 'origin', `refs/tags/${name}`, `refs/notes/semantic-release-${name}`);
       const release = await seedPublishedRelease(http, { ...f, branch }, name, f.stable, channel, 'original legacy notes');
-      if (channel) { release.id++; release.assets.forEach(asset => { asset.id += 100; }); }
+      const offset = http.releases.length - 1;
+      release.id += offset; release.assets.forEach(asset => { asset.id += 100 * offset; });
     }
     const legacy = JSON.stringify(http.releases);
     redirectOrigin(f);
@@ -488,7 +516,7 @@ test('shared sequence: hold develop until stable 1.7.3, then recover and promote
     await noWrite('develop');
     git(f.cwd, 'checkout', 'main'); git(f.cwd, 'merge', '--no-ff', 'develop'); git(f.cwd, 'push', 'origin', 'main');
     await assert.rejects(run('main'), /creation.*uncertain/i);
-    assert.equal(git(f.remote, 'rev-parse', 'refs/tags/v1.7.3'), git(f.cwd, 'rev-parse', 'HEAD'));
+    assert.equal(git(f.remote, 'rev-parse', 'refs/tags/v1.8.1'), git(f.cwd, 'rev-parse', 'HEAD'));
     git(f.cwd, 'checkout', 'develop');
     await noWrite('develop'); // tag alone is insufficient
     git(f.cwd, 'checkout', 'main');
@@ -500,7 +528,7 @@ test('shared sequence: hold develop until stable 1.7.3, then recover and promote
       { name: 'CodeQL Security Analysis', conclusion: 'success', head_sha: transitionSource },
     ] });
     const recovered = await run('main');
-    assert.equal(recovered.plan.gitTag, 'v1.7.3');
+    assert.equal(recovered.plan.gitTag, 'v1.8.1');
     assert.equal(recovered.release.target_commitish, transitionSource);
     const dllProbe = join(f.dir, 'ReadAssembly.cs');
     await writeFile(dllProbe, `using System.Reflection.Metadata;
@@ -529,16 +557,16 @@ foreach (var handle in assembly.GetCustomAttributes()) {
       assert.deepEqual(lines.slice(-2), [version, `${informational}+${plan.gitHead}`]);
       assert.equal(dll.digest, `sha256:${createHash('sha256').update(bytes).digest('hex')}`);
     };
-    await verifyDll(recovered, '1.7.3.0', '1.7.3');
+    await verifyDll(recovered, '1.8.1.0', '1.8.1');
     git(f.cwd, 'checkout', 'develop'); git(f.cwd, 'merge', '--ff-only', 'main'); git(f.cwd, 'push', 'origin', 'develop');
     await noWrite('develop');
-    for (const [message, expected] of [['feat: first beta change', 'v1.7.4-beta.1'], ['fix: second beta change', 'v1.7.5-beta.1']]) {
+    for (const [message, expected] of [['feat: first beta change', 'v1.8.2-beta.1'], ['fix: second beta change', 'v1.8.3-beta.1']]) {
       await writeFile(join(f.cwd, 'fixture'), message);
       git(f.cwd, 'commit', '-am', message); git(f.cwd, 'push', 'origin', 'develop');
       const refs = git(f.remote, 'show-ref'), count = http.writes();
       await assert.rejects(run('develop', { RELEASE_CODEQL_RESULT: 'failure' }));
       assert.equal(git(f.remote, 'show-ref'), refs); assert.equal(http.writes(), count);
-      if (expected === 'v1.7.4-beta.1') {
+      if (expected === 'v1.8.2-beta.1') {
         const stableRecord = http.releases.find(r => r.id === recovered.release.id);
         const stableAssets = stableRecord.assets;
         stableRecord.assets = stableAssets.filter(asset => asset.name !== 'Emby.M3uEditor.Plugin.dll');
@@ -551,7 +579,7 @@ foreach (var handle in assembly.GetCustomAttributes()) {
         // Another channel's tag becomes visible after planning, before our write.
         let reads = 0;
         listing.onReleaseList = () => {
-          if (++reads === 2) git(f.remote, 'update-ref', 'refs/tags/v1.7.4', transitionSource);
+          if (++reads === 2) git(f.remote, 'update-ref', 'refs/tags/v1.8.2', transitionSource);
         };
         await assert.rejects(run('develop'), /Release sequence changed during build/);
         delete listing.onReleaseList;
@@ -559,22 +587,22 @@ foreach (var handle in assembly.GetCustomAttributes()) {
         await assert.rejects(run('develop'), /Another release reservation is active/);
         assert.equal(git(f.remote, 'show-ref'), reserved);
         assert.equal(http.writes(), count);
-        git(f.remote, 'update-ref', '-d', 'refs/tags/v1.7.4');
+        git(f.remote, 'update-ref', '-d', 'refs/tags/v1.8.2');
       }
       const { plan, release } = await run('develop');
       assert.equal(plan.gitTag, expected); assert.equal(release.target_commitish, git(f.remote, 'rev-parse', expected));
       assert.equal(release.prerelease, true);
-      if (expected === 'v1.7.4-beta.1') await verifyDll({ plan, release }, '1.7.4.0', '1.7.4-beta.1');
+      if (expected === 'v1.8.2-beta.1') await verifyDll({ plan, release }, '1.8.2.0', '1.8.2-beta.1');
     }
     git(f.cwd, 'checkout', 'main'); git(f.cwd, 'merge', '--no-ff', 'develop'); git(f.cwd, 'push', 'origin', 'main');
     const { plan, release } = await run('main');
-    assert.equal(plan.gitTag, 'v1.7.6'); assert.equal(release.prerelease, false);
+    assert.equal(plan.gitTag, 'v1.8.4'); assert.equal(release.prerelease, false);
     assert.match(release.body, /first beta change/); assert.match(release.body, /second beta change/);
-    assert.equal(JSON.stringify(http.releases.slice(0, 2)), legacy);
+    assert.equal(JSON.stringify(http.releases.slice(0, 4)), legacy);
     git(f.cwd, 'checkout', 'develop'); git(f.cwd, 'merge', '--ff-only', 'main'); git(f.cwd, 'push', 'origin', 'develop');
     await noWrite('develop');
     git(f.cwd, 'commit', '--allow-empty', '-m', 'fix: first change after promotion'); git(f.cwd, 'push', 'origin', 'develop');
-    assert.equal((await run('develop')).plan.gitTag, 'v1.7.7-beta.1');
+    assert.equal((await run('develop')).plan.gitTag, 'v1.8.5-beta.1');
   } finally { await f.close(); await http.close(); }
 });
 

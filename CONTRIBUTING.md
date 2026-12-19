@@ -67,8 +67,9 @@ the published stable changes. A back-sync by itself does not release anything.
 Every new beta or stable release consumes the next shared numeric patch; the
 `-beta.1` suffix selects the beta channel, not a second version counter. A
 stable promotion must include the latest published beta. The first release on
-the shared sequence is stable `v1.7.3`; CI on `develop` defers fresh betas until
-that release is published and verified. Back-sync remains a reviewed branch
+the shared sequence is stable and takes the next patch above every earlier
+release, for example `v1.7.4` after `v1.7.3-beta.1`. CI on `develop` defers fresh
+betas until that release is published and verified. Back-sync remains a reviewed branch
 operation, not an automated merge.
 
 Keep unrelated changes on separate short-lived branches. Do not carry an
@@ -91,7 +92,7 @@ Output: `Emby.M3uEditor.Plugin/out/Emby.M3uEditor.Plugin.dll`
 
 ### Release tooling safeguards (repository root)
 
-Use Node.js 22 (CI pins 22.23.2) and pnpm 10.34.9 as selected by
+Use Node.js 26.13 or newer (CI pins 26.15.1) and pnpm 10.34.9 as selected by
 `package.json`'s `packageManager`. CI uses the pinned official pnpm setup
 action before Node's pnpm-store cache. The root release tooling uses only
 `pnpm-lock.yaml`, not an npm lockfile.
@@ -110,6 +111,10 @@ Release safeguards also build fresh disposable linked Git worktrees and verify
 that an injected real test failure prevents DLL publication. The release loader
 smoke invokes no prepare or publish hooks. See
 [`scripts/release/SECURITY.md`](scripts/release/SECURITY.md) for audit policy.
+
+CI runs on pull requests and on pushes to `main` and `develop`. It splits these
+safeguards into parallel jobs with `scripts/release/tests/run-shard.sh`. The
+required `Build & Test` check passes only if every part succeeded.
 
 Successful CI releases call `refresh-plugin-catalogs.yml` with the exact source
 SHA. After the [catalog cutover](scripts/release/README.md#catalog-writer-cutover),

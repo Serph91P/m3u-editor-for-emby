@@ -425,13 +425,16 @@ export async function reconcileBundle({ github, plan, built, release }) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-const transitionTag = 'v1.7.3';
 const legacyStableTag = 'v1.7.2';
 const core = tag => semver.valid(tag)?.split('-')[0];
-const shared = tag => semver.gte(core(tag), core(transitionTag));
 const nextCore = tag => semver.inc(core(tag), 'patch');
 const branchFor = tag => semver.prerelease(tag) ? 'develop' : 'main';
 const channelFor = tag => branchFor(tag) === 'develop' ? 'develop' : null;
+
+// A release belongs to the shared sequence when its own source enables it. Older
+// releases stay legacy, however many betas were published before the switch.
+const sharedSource = (cwd, source) => git(cwd, 'ls-tree', '--name-only', source, '--', '.releaserc.json') !== '' &&
+  sourceConfig(cwd, source).releaseSequence === 'shared-patch';
 
 function remoteVersionTags(cwd) {
   return git(cwd, 'ls-remote', 'origin', 'refs/tags/*').split('\n').filter(Boolean).flatMap(line => {
@@ -441,17 +444,12 @@ function remoteVersionTags(cwd) {
   });
 }
 
-function sequenceState(cwd, tagRefs, releases) {
+export function sequenceState(cwd, tagRefs, releases) {
   const coordinates = new Map();
-  const cores = new Set();
   for (const [tag, object] of tagRefs) {
     requireState(git(cwd, 'rev-parse', `refs/tags/${tag}`) === object, `Remote release tag changed: ${tag}`);
-    if (shared(tag)) {
-      requireState(!cores.has(core(tag)), `Multiple releases reserve numeric core ${core(tag)}`);
-      requireState(!semver.prerelease(tag) || (tag === `v${core(tag)}-beta.1` && core(tag) !== core(transitionTag)), `Invalid shared sequence tag ${tag}`);
-      cores.add(core(tag));
-    }
-    coordinates.set(tag, { tag, source: git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`) });
+    const source = git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`);
+    coordinates.set(tag, { tag, source, shared: sharedSource(cwd, source) });
   }
   for (const release of releases) {
     const tag = release.tag_name;
@@ -461,10 +459,19 @@ function sequenceState(cwd, tagRefs, releases) {
     entry.release = release;
   }
   const entries = [...coordinates.values()].sort((a, b) => semver.rcompare(a.tag, b.tag));
+  // The first shared release is the stable transition. It outranks every legacy release.
+  const transition = entries.findLast(entry => entry.shared);
+  requireState(!transition || !semver.prerelease(transition.tag), `Shared sequence must start with a stable release, not ${transition?.tag}`);
+  entries.forEach(({ tag, shared }, index) => {
+    const older = entries[index + 1];
+    requireState(!shared || !semver.prerelease(tag) || tag === `v${core(tag)}-beta.1`, `Invalid shared sequence tag ${tag}`);
+    requireState(!older?.shared || shared, `Legacy release ${tag} outranks the shared sequence`);
+    requireState(!shared || !older || core(tag) !== core(older.tag), `Multiple releases reserve numeric core ${core(tag)}`);
+  });
   const published = branch => entries.find(entry => branchFor(entry.tag) === branch && entry.release?.draft === false);
-  return { entries, published, transition: coordinates.get(transitionTag), reservations: entries.filter(({ tag, release }) => {
+  return { entries, published, transition, reservations: entries.filter(({ tag, release, shared }) => {
     const frontier = published(branchFor(tag));
-    return release?.draft !== false && (shared(tag) || !frontier || semver.gt(tag, frontier.tag));
+    return release?.draft !== false && (shared || !frontier || semver.gt(tag, frontier.tag));
   }) };
 }
 
@@ -545,7 +552,7 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
   if (state) {
     requireState(state.entries.some(entry => entry.tag === legacyStableTag && entry.release?.draft === false), 'Missing published legacy stable baseline');
     if (!incomplete.length && branch === 'develop' && state.transition?.release?.draft !== false) {
-      console.log(`Beta publication held until ${transitionTag} is published.`);
+      console.log('Beta publication held until the first stable release of the shared sequence is published.');
       return;
     }
     requireState(state.reservations.length === incomplete.length && state.reservations.every(entry => incomplete.includes(entry.tag)), 'Another release reservation is active or outside the authorized source history');
@@ -561,7 +568,6 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
       if (plan) {
         requireState(branch !== 'develop' || ancestor(cwd, lastStable.source, controller), 'Merge main into develop before publishing beta');
         requireState(branch !== 'main' || !lastBeta || ancestor(cwd, lastBeta.source, controller), 'Stable promotion does not contain the latest published beta');
-        requireState(state.transition?.release?.draft === false || plan.gitTag === transitionTag, `First shared release must be ${transitionTag}`);
       }
     }
   }
@@ -569,11 +575,10 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
     requireState(incomplete.length === 1, 'Multiple unresolved release tags; refusing version advance');
     const tag = incomplete[0], source = git(cwd, 'rev-parse', `${tag}^{commit}`);
     requireState(ancestor(cwd, source, controller), 'Release tag is not a controller ancestor');
-    if (state && shared(tag)) {
+    if (state && sharedSource(cwd, source)) {
       const [reserved] = state.reservations;
       requireState(state.entries[0] === reserved && core(tag) === nextCore(state.entries[1].tag) &&
-        (state.transition?.release?.draft === false || tag === transitionTag) &&
-        sourceConfig(cwd, source).releaseSequence === 'shared-patch', 'Unproven shared release reservation');
+        (state.transition.release?.draft === false || state.transition === reserved), 'Unproven shared release reservation');
       const lastBeta = state.published('develop'), lastStable = state.published('main');
       requireState(branch === 'main' ? !lastBeta || ancestor(cwd, lastBeta.source, source) :
         state.transition?.release?.draft === false && ancestor(cwd, lastStable.source, source), 'Reserved release lacks its promotion ancestry');
@@ -593,7 +598,7 @@ export async function runRelease({ cwd = process.cwd(), env = process.env, githu
   if (!plan) { console.log('No release planned.'); return; }
   requireState(semver.valid(plan.version) && plan.gitTag === `v${plan.version}`, 'Invalid native release identity');
   requireState(plan.channel === (branch === 'develop' ? 'develop' : null), 'Unexpected native channel');
-  if (state && branch === 'develop' && shared(plan.gitTag)) {
+  if (state && branch === 'develop' && sharedSource(cwd, plan.gitHead)) {
     // A published marker alone cannot open beta publication; verify the immutable stable bundle.
     const { tag, source, release } = state.transition;
     const anchor = { version: semver.valid(tag), gitTag: tag, gitHead: source, channel: null };

@@ -76,8 +76,8 @@ class UpdateManifestTests(unittest.TestCase):
         self.assertEqual([beta_entry, stable_entry], beta)
 
     def test_emitted_catalogs_rank_real_shared_builds_and_omit_legacy_collisions(self):
-        sequence = [("v1.7.2", False), ("v1.7.2-beta.7", True), ("v1.7.3", False),
-                    ("v1.7.4-beta.1", True), ("v1.7.5-beta.1", True), ("v1.7.6", False)]
+        sequence = [("v1.7.2", False), ("v1.7.2-beta.7", True), ("v1.7.3-beta.1", True), ("v1.7.3-beta.2", True),
+                    ("v1.8.0-beta.1", True), ("v1.8.1", False), ("v1.8.2-beta.1", True), ("v1.8.3", False)]
         releases = [self._release(tag, pre) for tag, pre in sequence]
         # The GitHub order/date need not agree with the version order.
         releases[1]["published_at"] = "2026-12-01T00:00:00Z"
@@ -88,9 +88,9 @@ class UpdateManifestTests(unittest.TestCase):
             self.assertEqual(0, MODULE.main())
             stable = json.loads((Path(out) / "manifest.json").read_text())[0]["versions"]
             beta = json.loads((Path(out) / "manifest-beta.json").read_text())[0]["versions"]
-        self.assertEqual(["1.7.6.0", "1.7.3.0", "1.7.2.0"], [e["version"] for e in stable])
-        self.assertEqual(["1.7.6.0", "1.7.5.0", "1.7.4.0", "1.7.3.0", "1.7.2.0"], [e["version"] for e in beta])
-        for entry, tag in zip(beta, ["v1.7.6", "v1.7.5-beta.1", "v1.7.4-beta.1", "v1.7.3", "v1.7.2"], strict=True):
+        self.assertEqual(["1.8.3.0", "1.8.1.0", "1.7.2.0"], [e["version"] for e in stable])
+        self.assertEqual(["1.8.3.0", "1.8.2.0", "1.8.1.0", "1.8.0.0", "1.7.3.2", "1.7.3.1", "1.7.2.0"], [e["version"] for e in beta])
+        for entry, tag in zip(beta, ["v1.8.3", "v1.8.2-beta.1", "v1.8.1", "v1.8.0-beta.1", "v1.7.3-beta.2", "v1.7.3-beta.1", "v1.7.2"], strict=True):
             self.assertTrue(entry["sourceUrl"].endswith(f"/{tag}/Emby.M3uEditor.Plugin.dll"))
             self.assertEqual(hashlib.md5(tag.encode()).hexdigest(), entry["checksum"])
 
