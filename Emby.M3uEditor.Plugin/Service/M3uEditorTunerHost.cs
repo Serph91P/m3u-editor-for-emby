@@ -751,13 +751,13 @@ namespace Emby.M3uEditor.Plugin.Service
             return id == null ? string.Empty : id.Substring(id.LastIndexOf('_') + 1);
         }
 
-        private static async Task<int?> FetchUpstreamLimitAsync(PluginConfiguration config)
+        private static async Task<Client.M3uEditorConnectionResult> FetchUpstreamLimitAsync(
+            (string Url, string Username, string Password) source)
         {
             using (var httpClient = Plugin.CreateHttpClient(5))
             {
-                var result = await new Client.M3uEditorClient(httpClient).TestConnectionWithMetadataAsync(
-                    config.BaseUrl, config.Username, config.Password, CancellationToken.None).ConfigureAwait(false);
-                return result.MaxConnections;
+                return await new Client.M3uEditorClient(httpClient).TestConnectionWithMetadataAsync(
+                    source.Url, source.Username, source.Password, CancellationToken.None).ConfigureAwait(false);
             }
         }
 

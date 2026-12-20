@@ -458,8 +458,10 @@
                                inputmode="numeric"
                                placeholder="Blank keeps the current Emby tuner count" />
                         <div class="fieldDescription">
-                            The limit reported by m3u-editor is always applied automatically. This value is only used
-                            while m3u-editor does not report one. Viewers of the same channel share one slot.
+                            An authenticated response without a usable limit restores this fallback. Failed requests keep
+                            the last known limit for that account. On a playback start, a cached result can be used while
+                            refreshing it in the background after five minutes. A start that would be rejected can refresh
+                            sooner, with at least 30 seconds between attempts. Viewers of the same channel share one slot.
                         </div>
                     </div>
                     <button class="btnImportXtreamLimit raised button-secondary" is="emby-button" type="button" style="margin-top:0.5em;">
