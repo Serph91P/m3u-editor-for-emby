@@ -3,28 +3,32 @@ using System.IO;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.M3uEditor.Plugin.Client;
 
 namespace Emby.M3uEditor.Plugin.Service
 {
     /// <summary>
-    /// Caches the stream limit reported by m3u-editor. Playback starts use the cached value;
-    /// only the first start, or a start that would otherwise be rejected, waits for a request.
+    /// Caches the stream limit reported by m3u-editor. Playback starts use the cached result;
+    /// only a start without a cached result, or one that would otherwise be rejected, waits for a request.
     /// </summary>
     internal sealed class UpstreamStreamLimit
     {
         private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
-        private readonly Func<PluginConfiguration, Task<int?>> _fetch;
+        private readonly Func<(string Url, string Username, string Password), Task<M3uEditorConnectionResult>> _fetch;
         private readonly Func<DateTime> _utcNow;
         private readonly object _lock = new object();
-        private string _source;
+        private (string Url, string Username, string Password) _source;
+        private long _sourceGeneration;
         private int? _limit;
         private DateTime _attemptedAt;
         private DateTime _succeededAt;
         private Task _refresh;
 
-        public UpstreamStreamLimit(Func<PluginConfiguration, Task<int?>> fetch, Func<DateTime> utcNow = null)
+        public UpstreamStreamLimit(
+            Func<(string Url, string Username, string Password), Task<M3uEditorConnectionResult>> fetch,
+            Func<DateTime> utcNow = null)
         {
             _fetch = fetch;
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -33,21 +37,23 @@ namespace Emby.M3uEditor.Plugin.Service
         /// <summary>Returns the reported limit, or null when m3u-editor has not reported a usable one.</summary>
         public async Task<int?> GetAsync(PluginConfiguration config, bool requireCurrent, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(config?.BaseUrl)) return null;
-
-            Task refresh = null;
+            var source = (Url: config?.BaseUrl, Username: config?.Username, Password: config?.Password);
+            Task refresh;
             bool wait;
+            long generation;
             lock (_lock)
             {
-                var source = config.BaseUrl + "\n" + config.Username + "\n" + config.Password;
-                if (!string.Equals(source, _source, StringComparison.Ordinal))
+                if (!_source.Equals(source))
                 {
                     _source = source;
+                    _sourceGeneration++;
                     _limit = null;
                     _attemptedAt = _succeededAt = DateTime.MinValue;
                     _refresh = null;
                 }
+                if (string.IsNullOrWhiteSpace(source.Url)) return null;
 
+                generation = _sourceGeneration;
                 var now = _utcNow();
                 // A rejection must not be based on an old limit, but retrying clients must not flood the server.
                 var due = now - _attemptedAt >= RetryAfter &&
@@ -55,10 +61,10 @@ namespace Emby.M3uEditor.Plugin.Service
                 if (_refresh == null && due)
                 {
                     _attemptedAt = now;
-                    _refresh = RefreshAsync(config, source);
+                    _refresh = RefreshAsync(source, generation);
                 }
                 refresh = _refresh;
-                wait = requireCurrent || _limit == null;
+                wait = requireCurrent || _succeededAt == DateTime.MinValue;
             }
 
             if (refresh != null && wait)
@@ -69,17 +75,17 @@ namespace Emby.M3uEditor.Plugin.Service
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            lock (_lock) return _limit;
+            lock (_lock) return generation == _sourceGeneration ? _limit : null;
         }
 
-        private async Task RefreshAsync(PluginConfiguration config, string source)
+        private async Task RefreshAsync((string Url, string Username, string Password) source, long generation)
         {
             // Leave the caller's lock before any fetch code runs.
             await Task.Yield();
-            int? limit = null;
+            M3uEditorConnectionResult result = null;
             try
             {
-                limit = await _fetch(config).ConfigureAwait(false);
+                result = await _fetch(source).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is OperationCanceledException ||
                 ex is InvalidOperationException || ex is FormatException)
@@ -91,11 +97,12 @@ namespace Emby.M3uEditor.Plugin.Service
                 // Runs for unexpected errors too, so that a later start can ask again.
                 lock (_lock)
                 {
-                    if (string.Equals(source, _source, StringComparison.Ordinal))
+                    // A request from before a source change stays stale even if the same account returns.
+                    if (generation == _sourceGeneration)
                     {
-                        if (limit > 0)
+                        if (result?.Success == true)
                         {
-                            _limit = limit;
+                            _limit = result.MaxConnections;
                             _succeededAt = _utcNow();
                         }
                         _refresh = null;
