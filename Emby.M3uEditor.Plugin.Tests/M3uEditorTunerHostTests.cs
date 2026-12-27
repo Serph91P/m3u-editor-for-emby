@@ -5,6 +5,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Emby.M3uEditor.Plugin.Client.Models;
 using Emby.M3uEditor.Plugin.Service;
 using Emby.M3uEditor.Plugin.Tests.Fakes;
@@ -782,8 +784,10 @@ namespace Emby.M3uEditor.Plugin.Tests
             }
         }
 
-        [Fact]
-        public async System.Threading.Tasks.Task Issue124And125_NativeTunerRefreshAndInflightFence()
+        [Theory]
+        [InlineData("get_live_categories")]
+        [InlineData("get_live_streams")]
+        public async System.Threading.Tasks.Task Issue124And125_NativeTunerRefreshAndInflightFence(string barrierAction)
         {
             var config = new PluginConfiguration { BaseUrl = "https://editor.example.test", Username = "user", Password = "pass", IncludeAdultChannels = true };
             using (var env = new PluginTestEnvironment(config, new LiveTvOptions()))
@@ -814,12 +818,12 @@ namespace Emby.M3uEditor.Plugin.Tests
                         plugin.UpdateConfiguration(config);
                         Assert.Empty(await Scan());
                         config.SelectedLiveCategoryIds = new int[0]; plugin.UpdateConfiguration(config);
-                        handler.Block = true;
+                        handler.BarrierAction = barrierAction;
                         var pending = Scan();
                         await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
                         service.InvalidateCache(); host.ClearCaches();
                         handler.Release.TrySetResult(true);
-                        await pending.WaitAsync(TimeSpan.FromSeconds(3));
+                        await Assert.ThrowsAsync<InvalidOperationException>(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
                         Assert.Equal(0, host.CachedChannelCount);
                         Assert.Single(await Scan());
                     }
@@ -919,17 +923,100 @@ namespace Emby.M3uEditor.Plugin.Tests
             }
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task Issue198_SupersededLineupFailsInsteadOfReturningObsoleteOrEmptyData(bool export, bool filterChange)
+        {
+            const string first = "{\"stream_id\":1,\"name\":\"A\",\"category_id\":1}";
+            const string second = "{\"stream_id\":2,\"name\":\"B\",\"category_id\":2}";
+            var config = new PluginConfiguration
+            {
+                BaseUrl = "https://editor.example.test", Username = "lab", Password = "***",
+                SelectedLiveCategoryIds = filterChange ? new[] { 1 } : Array.Empty<int>()
+            };
+            using var env = new PluginTestEnvironment(config, new LiveTvOptions());
+            var plugin = env.CreatePlugin();
+            var handler = new TunerBarrierHandler
+            {
+                Lineup = filterChange ? "[" + first + "," + second + "]" : "[" + first + "]",
+                BarrierAction = "get_live_categories"
+            };
+            var now = DateTime.UnixEpoch;
+            var logger = DispatchProxy.Create<ILogger, TestLogger>();
+            using var service = new LiveTvService(logger, _ => new System.Net.Http.HttpClient(handler, false),
+                () => plugin.Configuration, () => { }, () => now);
+            typeof(Plugin).GetField("_liveTvService", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(plugin, service);
+            var host = MakeBareHost();
+            typeof(BaseTunerHost).GetField("Logger", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(host, logger);
+            var tuner = new TunerHostInfo { Id = "synthetic-tuner" };
+            using var cancellation = new CancellationTokenSource();
+            Task<string> Playlist() => service.GetM3UPlaylistAsync(cancellation.Token);
+            Task<List<ChannelInfo>> Scan() => ((ITunerHost)host).GetChannels(tuner, cancellation.Token);
+
+            Task pending = export ? Playlist() : Scan();
+            try
+            {
+                await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                if (filterChange)
+                {
+                    config.SelectedLiveCategoryIds = new[] { 2 };
+                    service.RefreshConfiguration();
+                }
+                else
+                {
+                    now = now.AddSeconds(30);
+                    handler.Lineup = "[" + second + "]";
+                }
+
+                if (export)
+                {
+                    // The other caller commits the new generation without taking the export lock.
+                    var current = await service.GetChannelSnapshotAsync(cancellation.Token, useFreshSnapshot: true)
+                        .WaitAsync(TimeSpan.FromSeconds(3));
+                    Assert.Equal(2, Assert.Single(current.Channels).StreamId);
+                }
+                else
+                {
+                    Assert.Contains("/2.ts", await Playlist().WaitAsync(TimeSpan.FromSeconds(3)));
+                }
+                handler.Release.TrySetResult(true);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
+
+                if (export)
+                {
+                    var recovered = await Playlist();
+                    Assert.Contains("/2.ts", recovered);
+                    Assert.DoesNotContain("/1.ts", recovered);
+                }
+                else
+                {
+                    Assert.Null(host.LoadedChannelCount);
+                    Assert.Equal("B", Assert.Single(await Scan()).Name);
+                }
+            }
+            finally
+            {
+                handler.Release.TrySetResult(true);
+                cancellation.Cancel();
+            }
+        }
+
         private sealed class TunerBarrierHandler : System.Net.Http.HttpMessageHandler
         {
-            public bool Block;
+            public string BarrierAction;
+            public string Lineup = "[{\"stream_id\":42,\"name\":\"Alpha Beta Synthetic\",\"category_id\":1}]";
             public readonly System.Threading.Tasks.TaskCompletionSource<bool> Entered = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
             public readonly System.Threading.Tasks.TaskCompletionSource<bool> Release = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
             protected override async System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken token)
             {
-                if (Block && request.RequestUri.ToString().Contains("get_live_categories"))
-                { Block = false; Entered.TrySetResult(true); await Release.Task.WaitAsync(token); }
-                return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent(
-                    request.RequestUri.ToString().Contains("get_live_streams") ? "[{\"stream_id\":42,\"name\":\"Alpha Beta Synthetic\",\"category_id\":1}]" : "[]") };
+                var query = request.RequestUri.Query;
+                var body = query.Contains("get_live_streams") ? Lineup : "[]";
+                if (BarrierAction != null && query.Contains(BarrierAction))
+                { BarrierAction = null; Entered.TrySetResult(true); await Release.Task.WaitAsync(token); }
+                return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent(body) };
             }
         }
 

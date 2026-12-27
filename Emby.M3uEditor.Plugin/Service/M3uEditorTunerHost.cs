@@ -511,14 +511,14 @@ namespace Emby.M3uEditor.Plugin.Service
 
             var liveTvService = Plugin.Instance.LiveTvService;
             var snapshot = await liveTvService.GetChannelSnapshotAsync(cancellationToken, useFreshSnapshot: true).ConfigureAwait(false);
-            if (snapshot.Generation != liveTvService.CacheGeneration) return new List<ChannelInfo>();
             List<ChannelInfo> cached = null;
-            liveTvService.PublishIfCurrent(snapshot.Generation, cancellationToken, () =>
+            var current = liveTvService.PublishIfCurrent(snapshot.Generation, cancellationToken, () =>
             {
                 var existing = _cachedChannels;
                 if (existing != null && _channelGeneration == snapshot.Generation && DateTime.UtcNow - _cacheTime < CacheDuration
                     && (existing.Count == 0 || existing[0].TunerHostId == tuner.Id)) cached = existing;
             });
+            LiveTvService.RequireCurrentLineup(current);
             if (cached != null) return cached;
 
             async Task<Dictionary<int, string>> categoriesFetch()
@@ -579,17 +579,15 @@ namespace Emby.M3uEditor.Plugin.Service
             }).ToList();
 
             liveTvService.RefreshConfiguration();
-            var published = false;
-            liveTvService.PublishIfCurrent(snapshot.Generation, cancellationToken, () =>
+            var published = liveTvService.PublishIfCurrent(snapshot.Generation, cancellationToken, () =>
             {
                 _streamStats = newStats;
                 BackendStreamStatsCount = newStats.Count;
                 _channelGeneration = snapshot.Generation;
                 _cacheTime = DateTime.UtcNow;
                 _cachedChannels = result;
-                published = true;
             });
-            if (!published) return new List<ChannelInfo>();
+            LiveTvService.RequireCurrentLineup(published);
             Logger.Info("Channel list cached with {0} channels ({1} with backend stream stats)",
                 result.Count, newStats.Count);
 

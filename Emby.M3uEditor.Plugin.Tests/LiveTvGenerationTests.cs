@@ -32,7 +32,10 @@ namespace Emby.M3uEditor.Plugin.Tests
                 service.InvalidateCache();
                 handler.Title = "New generation";
                 handler.Release.TrySetResult(true);
-                await old.WaitAsync(TimeSpan.FromSeconds(3));
+                if (mode.StartsWith("m3u"))
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => old.WaitAsync(TimeSpan.FromSeconds(3)));
+                else
+                    await old.WaitAsync(TimeSpan.FromSeconds(3));
                 Assert.False(service.HasCachedM3U);
                 Assert.False(service.HasCachedEpgXml);
                 Assert.False(service.HasXmltvCache);
@@ -171,7 +174,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                 config = Configuration(); config.Username = "new-user";
                 service.RefreshConfiguration();
                 handler.Release.TrySetResult(true);
-                await first.WaitAsync(TimeSpan.FromSeconds(3));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => first.WaitAsync(TimeSpan.FromSeconds(3)));
                 Assert.Contains("/new-user/pass/42.ts", await queued.WaitAsync(TimeSpan.FromSeconds(3)));
                 Assert.Contains("/new-user/pass/42.ts", await service.GetM3UPlaylistAsync(CancellationToken.None));
             }

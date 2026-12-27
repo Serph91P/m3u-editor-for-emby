@@ -33,6 +33,9 @@ it is surfaced and regular callers share a separate 5-second retry window.
 No background polling, guide refresh, or probe action is needed to check the
 lineup. These bounds apply to plugin requests, not to when Emby or an external
 M3U client next requests them.
+If the plugin observes an invalidation before it can publish an M3U export or
+tuner scan, that request fails rather than returning stale channels or pretending
+the lineup is empty. The next normal request uses the current lineup.
 
 Xtream stream IDs are not stable identities across row replacement. The native
 tuner versions its channel and media-source IDs with the observable record and

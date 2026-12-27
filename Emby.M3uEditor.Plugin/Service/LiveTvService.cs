@@ -137,13 +137,20 @@ namespace Emby.M3uEditor.Plugin.Service
 
         internal void RefreshConfiguration() { GetConfiguration(); }
         internal long CacheGeneration { get { lock (_perChannelEpgLock) return _cacheGeneration; } }
-        internal void PublishIfCurrent(long generation, CancellationToken cancellationToken, Action publish)
+        internal bool PublishIfCurrent(long generation, CancellationToken cancellationToken, Action publish)
         {
             lock (_perChannelEpgLock)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (generation == _cacheGeneration) publish();
+                if (generation != _cacheGeneration) return false;
+                publish();
+                return true;
             }
+        }
+
+        internal static void RequireCurrentLineup(bool isCurrent)
+        {
+            if (!isCurrent) throw new InvalidOperationException("The Live TV lineup changed during this request. Retry the request.");
         }
 
         /// <summary>Exposed for unit testing only: indicates whether the last XMLTV fetch failed.</summary>
@@ -179,7 +186,9 @@ namespace Emby.M3uEditor.Plugin.Service
                 var config = snapshot.Configuration;
                 lock (_perChannelEpgLock)
                 {
-                    if (snapshot.Generation == _cacheGeneration && _cachedM3U != null
+                    cancellationToken.ThrowIfCancellationRequested();
+                    RequireCurrentLineup(snapshot.Generation == _cacheGeneration);
+                    if (_cachedM3U != null
                         && _utcNow() - _m3uCacheTime < TimeSpan.FromMinutes(config.M3UCacheMinutes))
                         return _cachedM3U;
                 }
@@ -209,14 +218,11 @@ namespace Emby.M3uEditor.Plugin.Service
                 lock (_perChannelEpgLock)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (snapshot.Generation == _cacheGeneration)
-                    {
-                        _cachedM3U = m3u;
-                        _m3uCacheTime = _utcNow();
-                    }
+                    RequireCurrentLineup(snapshot.Generation == _cacheGeneration);
+                    _cachedM3U = m3u;
+                    _m3uCacheTime = _utcNow();
+                    return m3u;
                 }
-
-                return m3u;
             }
             finally
             {
