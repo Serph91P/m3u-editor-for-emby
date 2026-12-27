@@ -30,16 +30,22 @@ namespace Emby.M3uEditor.Plugin.Tests
                 HttpUserAgent = "SyntheticPlayer/1.0"
             }, new LiveTvOptions()))
             {
-                environment.CreatePlugin();
+                var plugin = environment.CreatePlugin();
                 var host = MakeBareHost();
-                SetField(host, "_streamStats", new Dictionary<int, StreamStatsInfo>
-                {
-                    { 42, new StreamStatsInfo { VideoCodec = "h264", Resolution = "1920x1080", AudioCodec = "aac" } }
-                });
                 typeof(BaseTunerHost).GetField("Logger", BindingFlags.NonPublic | BindingFlags.Instance)
                     .SetValue(host, DispatchProxy.Create<ILogger, TestLogger>());
                 var tuner = new TunerHostInfo { Id = "synthetic-tuner" };
-                var channel = new ChannelInfo { Id = "42", Name = "Synthetic channel" };
+                var handler = new FakeHttpHandler();
+                handler.RespondWith("get_live_streams", "[{\"stream_id\":42,\"name\":\"Synthetic channel\",\"stream_stats\":{\"video_codec\":\"h264\",\"resolution\":\"1920x1080\",\"audio_codec\":\"aac\"}},{\"stream_id\":43}]");
+                handler.RespondWith("get_live_categories", "[]");
+                using var service = new LiveTvService(DispatchProxy.Create<ILogger, TestLogger>(),
+                    _ => new System.Net.Http.HttpClient(handler, false), () => plugin.Configuration, () => { });
+                typeof(Plugin).GetField("_liveTvService", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(plugin, service);
+                var scan = typeof(M3uEditorTunerHost).GetMethod("GetChannelsInternal", BindingFlags.NonPublic | BindingFlags.Instance);
+                var channels = await (System.Threading.Tasks.Task<List<ChannelInfo>>)scan.Invoke(host,
+                    new object[] { tuner, System.Threading.CancellationToken.None });
+                var channel = channels[0];
+                var mediaSourceId = "xtream_live_" + channel.TunerChannelId;
                 var discoveryMethod = typeof(M3uEditorTunerHost).GetMethod("GetChannelStreamMediaSources", BindingFlags.NonPublic | BindingFlags.Instance);
                 var openMethod = typeof(M3uEditorTunerHost).GetMethod("GetChannelStream", BindingFlags.NonPublic | BindingFlags.Instance);
                 async System.Threading.Tasks.Task<MediaBrowser.Model.Dto.MediaSourceInfo> Discover()
@@ -50,10 +56,11 @@ namespace Emby.M3uEditor.Plugin.Tests
                 async System.Threading.Tasks.Task<MediaBrowser.Controller.Library.ILiveStream> Open()
                 {
                     return await (System.Threading.Tasks.Task<MediaBrowser.Controller.Library.ILiveStream>)openMethod.Invoke(
-                        host, new object[] { tuner, null, channel, "xtream_live_42", System.Threading.CancellationToken.None });
+                        host, new object[] { tuner, null, channel, mediaSourceId, System.Threading.CancellationToken.None });
                 }
                 var discovery = await Discover();
-                Assert.Equal("xtream_live_42", discovery.Id);
+                Assert.Equal(mediaSourceId, discovery.Id);
+                Assert.EndsWith("_42", discovery.Id);
                 var a = await Open();
                 var b = await Open();
                 try
@@ -73,7 +80,7 @@ namespace Emby.M3uEditor.Plugin.Tests
                         Assert.False(stream.EnableStreamSharing);
                         await stream.Open(System.Threading.CancellationToken.None);
                     }
-                    Assert.Equal("xtream_live_42", (await Discover()).Id);
+                    Assert.Equal(mediaSourceId, (await Discover()).Id);
                     await a.Close();
                     await b.Close();
                     var restarted = await Open();
@@ -84,11 +91,13 @@ namespace Emby.M3uEditor.Plugin.Tests
                         Assert.Equal(discovery.Id, restarted.OriginalStreamId);
                     }
                     finally { await restarted.Close(); }
-                    channel.Id = "43";
+                    channel = channels[1];
+                    mediaSourceId = "xtream_live_" + channel.TunerChannelId;
                     var other = await Open();
                     try
                     {
-                        Assert.Equal("xtream_live_43", other.OriginalStreamId);
+                        Assert.Equal(mediaSourceId, other.OriginalStreamId);
+                        Assert.EndsWith("_43", other.OriginalStreamId);
                         Assert.NotEqual(b.MediaSource.Id, other.MediaSource.Id);
                         Assert.NotEqual(discovery.Path, other.MediaSource.Path);
                     }
@@ -815,6 +824,58 @@ namespace Emby.M3uEditor.Plugin.Tests
                         Assert.Single(await Scan());
                     }
                     finally { instanceField.SetValue(null, previousHost); }
+                }
+            }
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task Issue198_TunerRecoversAnEmptyLineupAndRejectsAnOldMapping()
+        {
+            var config = new PluginConfiguration { BaseUrl = "https://editor.example.test", Username = "lab", Password = "fixture" };
+            using (var env = new PluginTestEnvironment(config, new LiveTvOptions()))
+            {
+                var plugin = env.CreatePlugin();
+                var handler = new FakeHttpHandler();
+                handler.RespondWithSequence("get_live_streams", new[] { "[]",
+                    "[{\"stream_id\":42,\"name\":\"First\",\"epg_channel_id\":\"same\"}]",
+                    "[{\"stream_id\":42,\"name\":\"Replacement\",\"epg_channel_id\":\"same\"}]",
+                    "[{\"stream_id\":42,\"name\":\"Replacement\",\"epg_channel_id\":\"same\"}]" });
+                handler.RespondWithSequence("get_live_categories", Enumerable.Repeat("[]", 6));
+                var now = DateTime.UnixEpoch;
+                using (var service = new LiveTvService(DispatchProxy.Create<ILogger, TestLogger>(),
+                    _ => new System.Net.Http.HttpClient(handler, false), () => plugin.Configuration, () => { }, () => now))
+                {
+                    typeof(Plugin).GetField("_liveTvService", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(plugin, service);
+                    var host = MakeBareHost();
+                    typeof(BaseTunerHost).GetField("Logger", BindingFlags.NonPublic | BindingFlags.Instance)
+                        .SetValue(host, DispatchProxy.Create<ILogger, TestLogger>());
+                    var tuner = new TunerHostInfo { Id = "synthetic-tuner" };
+                    var native = (ITunerHost)host;
+                    var open = typeof(M3uEditorTunerHost).GetMethod("GetChannelStream", BindingFlags.NonPublic | BindingFlags.Instance);
+                    System.Threading.Tasks.Task<List<ChannelInfo>> Scan() => native.GetChannels(tuner, System.Threading.CancellationToken.None);
+                    System.Threading.Tasks.Task<List<MediaBrowser.Model.Dto.MediaSourceInfo>> Discover(ChannelInfo channel) =>
+                        native.GetChannelStreamMediaSources(tuner, null, channel.Id, System.Threading.CancellationToken.None);
+                    Assert.Null(host.LoadedChannelCount);
+                    Assert.Empty(await Scan());
+                    Assert.Equal(0, host.LoadedChannelCount);
+                    now = now.AddSeconds(5);
+                    var old = Assert.Single(await Scan());
+                    var oldSource = Assert.Single(await Discover(old));
+                    Assert.Equal(1, host.LoadedChannelCount);
+                    now = now.AddSeconds(30);
+                    Assert.Empty(await Discover(old));
+                    var replacement = Assert.Single(await Scan());
+                    Assert.Equal("Replacement", replacement.Name);
+                    Assert.NotEqual(old.Id, replacement.Id);
+                    Assert.NotEqual(oldSource.Id, Assert.Single(await Discover(replacement)).Id);
+                    await Assert.ThrowsAsync<FileNotFoundException>(() => (System.Threading.Tasks.Task)open.Invoke(host,
+                        new object[] { tuner, null, replacement, oldSource.Id, System.Threading.CancellationToken.None }));
+                    await Assert.ThrowsAsync<FileNotFoundException>(() => (System.Threading.Tasks.Task)open.Invoke(host,
+                        new object[] { tuner, null, old, null, System.Threading.CancellationToken.None }));
+                    plugin.Configuration.Username = "other-account";
+                    Assert.Empty(await Discover(replacement));
+                    host.ClearCaches();
+                    Assert.Null(host.LoadedChannelCount);
                 }
             }
         }

@@ -418,6 +418,19 @@ async function run() {
     await runManagedPlaybackCacheReadinessScenario();
 
     process.stdout.write('Issue85 UI harness: 21 scenarios passed\n');
+
+    mounted = await mount({ dashboard: { LibraryStats: { LiveTvChannels: null } } });
+    assert.match(mounted.view.lookup('.liveTvChannelStatus').textContent, /not loaded/i);
+    mounted.state.dashboard.LibraryStats.LiveTvChannels = 0;
+    mounted.view.lookup('.btnRefreshCache').emit('click');
+    await flushPromises();
+    assert.match(mounted.view.lookup('.refreshCacheResult').innerHTML, /cache cleared.*next/i);
+    assert.equal(mounted.state.ajaxCalls[0].url, '/admin/M3uEditor/RefreshCache');
+    assert.match(mounted.view.lookup('.liveTvChannelStatus').textContent, /no channels/i);
+    mounted = await mount({ dashboard: { LibraryStats: { LiveTvChannels: 2 } } });
+    assert.match(mounted.view.lookup('.liveTvChannelStatus').textContent, /2 channels/i);
+
+    process.stdout.write('Issue198 UI harness: lineup state and cache action passed\n');
 }
 
 run().catch(error => {

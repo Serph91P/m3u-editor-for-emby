@@ -597,11 +597,12 @@ function (BaseView, loading) {
 
     function refreshCache(view) {
         var resultElement = view.querySelector('.refreshCacheResult');
-        resultElement.innerHTML = '<span style="opacity:0.5;">Refreshing cache...</span>';
+        resultElement.innerHTML = '<span style="opacity:0.5;">Clearing cache...</span>';
         ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('M3uEditor/RefreshCache') }).then(function () {
-            setPillResult(resultElement, true, 'Cache refreshed successfully!');
+            setPillResult(resultElement, true, 'Cache cleared. Channels and guide data are loaded on the next request for each.');
+            loadDashboard(view);
         }).catch(function () {
-            setPillResult(resultElement, false, 'Failed to refresh cache.');
+            setPillResult(resultElement, false, 'Failed to clear cache.');
         });
     }
 
@@ -631,6 +632,11 @@ function (BaseView, loading) {
         ApiClient.getJSON(url).then(function (data) {
             loadDashboard._retries = 0;
             renderPluginVersion(view, data.PluginVersion);
+            var count = data.LibraryStats && data.LibraryStats.LiveTvChannels;
+            view.querySelector('.liveTvChannelStatus').textContent = count == null
+                ? 'Live TV lineup not loaded'
+                : count === 0 ? 'No channels in the last loaded Live TV lineup'
+                : count + (count === 1 ? ' channel' : ' channels') + ' in the last loaded Live TV lineup';
             renderManagedPublishing(view, data.ManagedPublishing);
         }).catch(function (error) {
             console.warn('M3uEditor: dashboard load failed', error);

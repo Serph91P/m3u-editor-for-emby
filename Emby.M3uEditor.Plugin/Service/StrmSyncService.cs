@@ -49,15 +49,13 @@ namespace Emby.M3uEditor.Plugin.Service
             {
                 value.Append(channel.StreamId);
                 value.Append(':');
-                value.Append(channel.Name ?? string.Empty);
+                value.Append(channel.Added);
                 value.Append(':');
-                value.Append(channel.EpgChannelId ?? string.Empty);
-                value.Append(':');
+                AppendChannelHashField(value, channel.Name);
+                AppendChannelHashField(value, channel.EpgChannelId);
+                AppendChannelHashField(value, channel.DisplayChannelNumber);
+                AppendChannelHashField(value, channel.StreamIcon);
                 value.Append(channel.CategoryId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
-                value.Append(':');
-                value.Append(channel.DisplayChannelNumber);
-                value.Append(':');
-                value.Append(channel.StreamIcon ?? string.Empty);
                 value.Append('|');
             }
 
@@ -66,6 +64,11 @@ namespace Emby.M3uEditor.Plugin.Service
                 var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(value.ToString()));
                 return BitConverter.ToString(bytes).Replace("-", string.Empty).ToLowerInvariant();
             }
+        }
+
+        private static void AppendChannelHashField(StringBuilder value, string field)
+        {
+            value.Append(field?.Length ?? 0).Append(':').Append(field);
         }
     }
 }

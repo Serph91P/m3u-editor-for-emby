@@ -43,11 +43,6 @@ namespace Emby.M3uEditor.Plugin.Service
 
         private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(5);
 
-        private static readonly STJ.JsonSerializerOptions JsonOptions = new STJ.JsonSerializerOptions
-        {
-            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString,
-            PropertyNameCaseInsensitive = true,
-        };
 
         private static volatile M3uEditorTunerHost _instance;
 
@@ -57,10 +52,13 @@ namespace Emby.M3uEditor.Plugin.Service
         private readonly ChannelFailureNotifier _channelFailures;
 
         private volatile Dictionary<int, StreamStatsInfo> _streamStats = new Dictionary<int, StreamStatsInfo>();
-        private List<ChannelInfo> _cachedChannels;
+        private volatile List<ChannelInfo> _cachedChannels;
+        private SemaphoreSlim _channelBuildLock;
+        private long _channelGeneration;
         private DateTime _cacheTime = DateTime.MinValue;
 
         public int CachedChannelCount => _cachedChannels?.Count ?? 0;
+        internal int? LoadedChannelCount => _cachedChannels?.Count;
 
         /// <summary>
         /// Snapshot of the current probe-data cache, exposed for diagnostics
@@ -232,15 +230,9 @@ namespace Emby.M3uEditor.Plugin.Service
             DateTimeOffset startDateUtc, DateTimeOffset endDateUtc,
             CancellationToken cancellationToken)
         {
-            if (!int.TryParse(tunerChannelId, NumberStyles.None, CultureInfo.InvariantCulture, out var streamId))
-            {
-                Logger.Warn("GetProgramsInternal: cannot parse tunerChannelId '{0}'", tunerChannelId);
-                if (IsLiveTvDiagnosticsEnabled())
-                {
-                    Logger.Info("[livetv-diag] GetProgramsInternal rejected channelId='{0}' because it is not mapped and not numeric", tunerChannelId);
-                }
-                return new List<ProgramInfo>();
-            }
+            var mapping = await ResolveMappingAsync(tuner, tunerChannelId, cancellationToken).ConfigureAwait(false);
+            if (mapping.Channel == null) return new List<ProgramInfo>();
+            var streamId = mapping.Channel.StreamId;
 
             var liveTvService = Plugin.Instance.LiveTvService;
             List<Client.Models.EpgProgram> programs;
@@ -254,6 +246,8 @@ namespace Emby.M3uEditor.Plugin.Service
                 Logger.Warn("GetProgramsInternal: failed to fetch EPG for stream {0}: {1}", streamId, ex.Message);
                 programs = new List<EpgProgram>();
             }
+            liveTvService.RefreshConfiguration();
+            if (mapping.Generation != liveTvService.CacheGeneration) return new List<ProgramInfo>();
 
             var startUnix = startDateUtc.ToUnixTimeSeconds();
             var endUnix = endDateUtc.ToUnixTimeSeconds();
@@ -486,8 +480,27 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
+        // Emby calls through ITunerHost. Do not let BaseTunerHost's independent
+        // discovery cache mask the shared lineup freshness window.
+        Task<List<ChannelInfo>> ITunerHost.GetChannels(TunerHostInfo tuner, CancellationToken cancellationToken)
+            => GetChannelsInternal(tuner, cancellationToken);
+
         protected override async Task<List<ChannelInfo>> GetChannelsInternal(
             TunerHostInfo tuner, CancellationToken cancellationToken)
+        {
+            var gate = LazyInitializer.EnsureInitialized(ref _channelBuildLock, () => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await GetChannelProjectionAsync(tuner, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private async Task<List<ChannelInfo>> GetChannelProjectionAsync(TunerHostInfo tuner, CancellationToken cancellationToken)
         {
             var config = Plugin.Instance.Configuration;
 
@@ -496,30 +509,17 @@ namespace Emby.M3uEditor.Plugin.Service
                 return new List<ChannelInfo>();
             }
 
-            // Return cached channels if available and not expired
-            if (_cachedChannels != null && DateTime.UtcNow - _cacheTime < CacheDuration)
-            {
-                Logger.Debug("Returning cached channel list ({0} channels)", _cachedChannels.Count);
-                return _cachedChannels;
-            }
-
-            Logger.Info("Fetching channels from Xtream API");
-
             var liveTvService = Plugin.Instance.LiveTvService;
-            // Both fetches run concurrently; each handles its own errors internally.
-            async Task<(List<Client.Models.LiveStreamInfo> Channels, long Generation)> channelsFetch()
+            var snapshot = await liveTvService.GetChannelSnapshotAsync(cancellationToken, useFreshSnapshot: true).ConfigureAwait(false);
+            if (snapshot.Generation != liveTvService.CacheGeneration) return new List<ChannelInfo>();
+            List<ChannelInfo> cached = null;
+            liveTvService.PublishIfCurrent(snapshot.Generation, cancellationToken, () =>
             {
-                var generation = liveTvService.CacheGeneration;
-                try
-                {
-                    return await liveTvService.GetChannelSnapshotAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (!(ex is TaskCanceledException) && !(ex is OperationCanceledException))
-                {
-                    Logger.Warn("LiveTvService channel fetch failed, falling back to direct API: {0}", ex.Message);
-                    return (await FetchAllChannelsDirectAsync(config, cancellationToken).ConfigureAwait(false), generation);
-                }
-            }
+                var existing = _cachedChannels;
+                if (existing != null && _channelGeneration == snapshot.Generation && DateTime.UtcNow - _cacheTime < CacheDuration
+                    && (existing.Count == 0 || existing[0].TunerHostId == tuner.Id)) cached = existing;
+            });
+            if (cached != null) return cached;
 
             async Task<Dictionary<int, string>> categoriesFetch()
             {
@@ -536,13 +536,8 @@ namespace Emby.M3uEditor.Plugin.Service
                 }
             }
 
-            var channelsTask = channelsFetch();
-            var categoriesTask = categoriesFetch();
-
-            await Task.WhenAll(channelsTask, categoriesTask).ConfigureAwait(false);
-
-            var channels = channelsTask.Result.Channels;
-            var categoryMap = categoriesTask.Result;
+            var categoryMap = await categoriesFetch().ConfigureAwait(false);
+            var channels = snapshot.Channels;
             config = Plugin.Instance.Configuration;
 
             var newStats = CollectBackendStreamStats(channels);
@@ -554,7 +549,7 @@ namespace Emby.M3uEditor.Plugin.Service
                     config.ChannelRemoveTerms,
                     config.EnableChannelNameCleaning);
 
-                var streamIdStr = channel.StreamId.ToString(CultureInfo.InvariantCulture);
+                var streamIdStr = ChannelMappingId(config, tuner, channel);
 
                 string[] tags = null;
                 if (channel.CategoryId.HasValue
@@ -583,13 +578,18 @@ namespace Emby.M3uEditor.Plugin.Service
                 return channelInfo;
             }).ToList();
 
-            liveTvService.PublishIfCurrent(channelsTask.Result.Generation, cancellationToken, () =>
+            liveTvService.RefreshConfiguration();
+            var published = false;
+            liveTvService.PublishIfCurrent(snapshot.Generation, cancellationToken, () =>
             {
                 _streamStats = newStats;
                 BackendStreamStatsCount = newStats.Count;
-                _cachedChannels = result;
+                _channelGeneration = snapshot.Generation;
                 _cacheTime = DateTime.UtcNow;
+                _cachedChannels = result;
+                published = true;
             });
+            if (!published) return new List<ChannelInfo>();
             Logger.Info("Channel list cached with {0} channels ({1} with backend stream stats)",
                 result.Count, newStats.Count);
 
@@ -613,54 +613,22 @@ namespace Emby.M3uEditor.Plugin.Service
             return stats;
         }
 
-        private static async Task<List<Client.Models.LiveStreamInfo>> FetchAllChannelsDirectAsync(PluginConfiguration config, CancellationToken cancellationToken)
-        {
-            using (var httpClient = Plugin.CreateHttpClient(30))
-            {
-                LiveTvService.ApplyJsonResponseLimit(httpClient);
-                var url = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0}/player_api.php?username={1}&password={2}&action=get_live_streams",
-                    config.BaseUrl, Uri.EscapeDataString(config.Username ?? string.Empty), Uri.EscapeDataString(config.Password ?? string.Empty));
 
-                using (var response = await httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false))
-                {
-                    response.EnsureSuccessStatusCode();
-                    var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return STJ.JsonSerializer.Deserialize<List<Client.Models.LiveStreamInfo>>(json, JsonOptions)
-                        ?? new List<Client.Models.LiveStreamInfo>();
-                }
-            }
-        }
-
-        protected override Task<List<MediaSourceInfo>> GetChannelStreamMediaSources(
+        protected override async Task<List<MediaSourceInfo>> GetChannelStreamMediaSources(
             TunerHostInfo tuner, MediaBrowser.Controller.Entities.BaseItem dbChannel,
             ChannelInfo tunerChannel, CancellationToken cancellationToken)
         {
-            if (!TryResolveStreamId(tunerChannel, out int streamId))
-            {
-                return Task.FromResult(new List<MediaSourceInfo>());
-            }
+            var mapping = await ResolveMappingAsync(tuner, tunerChannel?.TunerChannelId, cancellationToken).ConfigureAwait(false);
+            return mapping.Channel == null ? new List<MediaSourceInfo>() : new List<MediaSourceInfo> { CreateMappedSource(mapping) };
+        }
 
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var config = Plugin.Instance.Configuration;
-            var streamUrl = BuildStreamUrl(config, streamId);
-            if (IsLiveTvDiagnosticsEnabled())
-            {
-                Logger.Info("[stream-timing] ch={0} BuildUrl={1}ms", tunerChannel.Name, sw.ElapsedMilliseconds);
-            }
-            sw.Restart();
-
-            _streamStats.TryGetValue(streamId, out var stats);
-
-            var mediaSource = CreateMediaSourceInfo(streamId, streamUrl, stats, config.HttpUserAgent);
-            if (IsLiveTvDiagnosticsEnabled())
-            {
-                Logger.Info("[stream-timing] ch={0} CreateMediaSource={1}ms hasStats={2}", tunerChannel.Name, sw.ElapsedMilliseconds, stats != null);
-            }
-
-            return Task.FromResult(new List<MediaSourceInfo> { mediaSource });
+        async Task<List<MediaSourceInfo>> ITunerHost.GetChannelStreamMediaSources(
+            TunerHostInfo tuner, MediaBrowser.Controller.Entities.BaseItem dbChannel,
+            string tunerChannelId, CancellationToken cancellationToken)
+        {
+            var mapping = await ResolveMappingAsync(tuner, GetTunerChannelIdFromEmbyChannelId(tuner, tunerChannelId ?? string.Empty),
+                cancellationToken).ConfigureAwait(false);
+            return mapping.Channel == null ? new List<MediaSourceInfo>() : new List<MediaSourceInfo> { CreateMappedSource(mapping) };
         }
 
         // Emby counts every registered open. m3u-editor shares one upstream stream between all
@@ -670,7 +638,18 @@ namespace Emby.M3uEditor.Plugin.Service
             string tunerChannelId, string streamId, List<ILiveStream> currentLiveStreams,
             CancellationToken cancellationToken)
         {
-            var config = Plugin.Instance.Configuration;
+            // BaseTunerHost would look up the channel in its own persisted guide-scan
+            // cache here. Use the validated mapping instead, preserving the native Open call.
+            var service = Plugin.Instance.LiveTvService;
+            var mapping = await ResolveMappingAsync(tuner, GetTunerChannelIdFromEmbyChannelId(tuner, tunerChannelId ?? string.Empty),
+                cancellationToken).ConfigureAwait(false);
+            PluginConfiguration config;
+            lock (Plugin.ConfigurationTransactionGate)
+            {
+                service.RefreshConfiguration();
+                RequireCurrentMapping(mapping.Channel != null && mapping.Generation == service.CacheGeneration);
+                config = Plugin.Instance.Configuration;
+            }
             var limit = await UpstreamLimit.GetAsync(config, false, cancellationToken).ConfigureAwait(false)
                 ?? tuner.TunerCount;
             if (!CanOpenChannel(tuner.Id, tunerChannelId, currentLiveStreams, limit))
@@ -686,9 +665,16 @@ namespace Emby.M3uEditor.Plugin.Service
                 }
             }
 
-            // Admission is decided above; an empty list keeps Emby from counting the opens again.
-            return await GetChannelStream(
-                tuner, dbChannel, tunerChannelId, streamId, new List<ILiveStream>(), cancellationToken).ConfigureAwait(false);
+            ILiveStream liveStream;
+            lock (Plugin.ConfigurationTransactionGate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                service.RefreshConfiguration();
+                RequireCurrentMapping(mapping.Generation == service.CacheGeneration);
+                liveStream = CreateMappedLiveStream(tuner, mapping, streamId);
+            }
+            await liveStream.Open(cancellationToken).ConfigureAwait(false);
+            return liveStream;
         }
 
         private string ServerCulture()
@@ -761,45 +747,40 @@ namespace Emby.M3uEditor.Plugin.Service
             }
         }
 
-        protected override Task<ILiveStream> GetChannelStream(
+        protected override async Task<ILiveStream> GetChannelStream(
             TunerHostInfo tuner, MediaBrowser.Controller.Entities.BaseItem dbChannel,
             ChannelInfo tunerChannel, string mediaSourceId,
             CancellationToken cancellationToken)
         {
-            if (!TryResolveStreamId(tunerChannel, out int streamId))
-            {
-                throw new System.IO.FileNotFoundException(
-                    string.Format("Channel {0} not found in m3u-editor tuner", tunerChannel?.Id));
-            }
+            var mapping = await ResolveMappingAsync(tuner, tunerChannel?.TunerChannelId, cancellationToken).ConfigureAwait(false);
+            return CreateMappedLiveStream(tuner, mapping, mediaSourceId);
+        }
 
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var config = Plugin.Instance.Configuration;
-            var streamUrl = BuildStreamUrl(config, streamId);
-            _streamStats.TryGetValue(streamId, out var stats);
-            if (IsLiveTvDiagnosticsEnabled())
-            {
-                Logger.Info("[stream-timing] ch={0} BuildUrl={1}ms", tunerChannel.Name, sw.ElapsedMilliseconds);
-            }
-            sw.Restart();
-
-            var mediaSource = CreateMediaSourceInfo(streamId, streamUrl, stats, config.HttpUserAgent);
-            if (IsLiveTvDiagnosticsEnabled())
-            {
-                Logger.Info("[stream-timing] ch={0} CreateMediaSource={1}ms hasStats={2}", tunerChannel.Name, sw.ElapsedMilliseconds, stats != null);
-            }
+        private ILiveStream CreateMappedLiveStream(TunerHostInfo tuner,
+            (Client.Models.LiveStreamInfo Channel, string Path, string UserAgent, string Id, long Generation) mapping,
+            string mediaSourceId)
+        {
+            RequireCurrentMapping(mapping.Channel != null);
+            var mediaSource = CreateMappedSource(mapping);
+            if (!string.IsNullOrEmpty(mediaSourceId) && !string.Equals(mediaSourceId, mediaSource.Id, StringComparison.Ordinal))
+                throw new System.IO.FileNotFoundException("The requested m3u-editor media source no longer matches the channel.");
 
             var httpClient = Plugin.CreateHttpClient();
-            var channelName = tunerChannel.Name ?? tunerChannel.Id;
+            var channelName = mapping.Channel.Name;
             ILiveStream liveStream = new M3uEditorLiveStream(mediaSource, tuner.Id, httpClient, Logger)
             {
                 TranscodeEnded = (stream, playSessionId) =>
                     _channelFailures?.OnTranscodeEnded(stream.SourceId, channelName, playSessionId, stream.DateOpened),
             };
 
-            Logger.Info("Opening live stream for channel {0} (stream {1})",
-                tunerChannel.Name ?? tunerChannel.Id, streamId);
+            Logger.Debug("Opening a current Live TV mapping");
 
-            return Task.FromResult(liveStream);
+            return liveStream;
+        }
+
+        private static void RequireCurrentMapping(bool isCurrent)
+        {
+            if (!isCurrent) throw new System.IO.FileNotFoundException("The requested m3u-editor channel mapping is no longer available.");
         }
 
         /// <summary>
@@ -1015,12 +996,6 @@ namespace Emby.M3uEditor.Plugin.Service
         /// </summary>
         public async Task<bool> EnsureChannelsLoadedAsync(CancellationToken cancellationToken)
         {
-            var existing = _cachedChannels;
-            if (existing != null && existing.Count > 0)
-            {
-                return true;
-            }
-
             var tuner = FindRegisteredTunerHost("EnsureChannelsLoadedAsync");
             if (tuner == null)
             {
@@ -1056,14 +1031,54 @@ namespace Emby.M3uEditor.Plugin.Service
             return false;
         }
 
-        private bool TryResolveStreamId(ChannelInfo tunerChannel, out int streamId)
+        private static string ChannelMappingId(PluginConfiguration config, TunerHostInfo tuner, Client.Models.LiveStreamInfo channel)
         {
-            streamId = 0;
-            if (tunerChannel == null) return false;
+            // Version the observed record, not a claim of identity across different stream IDs.
+            var record = STJ.JsonSerializer.Serialize(new
+            {
+                tuner.Id, config.BaseUrl, config.Username, channel.StreamId, channel.Added, Name = channel.Name ?? string.Empty,
+                EpgId = channel.EpgChannelId ?? string.Empty, channel.CategoryId, channel.ChannelNumber
+            });
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                var version = BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(record))).Replace("-", string.Empty);
+                return "v1" + version + "_" + channel.StreamId.ToString(CultureInfo.InvariantCulture);
+            }
+        }
 
-            var id = tunerChannel.TunerChannelId ?? tunerChannel.Id;
+        private async Task<(Client.Models.LiveStreamInfo Channel, string Path, string UserAgent, string Id, long Generation)> ResolveMappingAsync(
+            TunerHostInfo tuner, string mappingId, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (mappingId == null || !mappingId.StartsWith("v1", StringComparison.Ordinal)
+                || !int.TryParse(ChannelKey(mappingId), NumberStyles.None, CultureInfo.InvariantCulture, out var streamId))
+                return default;
+            var service = Plugin.Instance.LiveTvService;
+            var snapshot = await service.GetChannelSnapshotAsync(cancellationToken, useFreshSnapshot: true).ConfigureAwait(false);
+            (Client.Models.LiveStreamInfo Channel, string Path, string UserAgent, string Id, long Generation) mapping = default;
+            lock (Plugin.ConfigurationTransactionGate)
+            {
+                service.RefreshConfiguration();
+                service.PublishIfCurrent(snapshot.Generation, cancellationToken, () =>
+                {
+                    var config = Plugin.Instance.Configuration;
+                    if (!config.EnableLiveTv) return;
+                    var matches = snapshot.Channels.Where(channel => channel.StreamId == streamId).Take(2).ToList();
+                    if (matches.Count == 1 && string.Equals(mappingId, ChannelMappingId(config, tuner, matches[0]), StringComparison.Ordinal))
+                        mapping = (matches[0], BuildStreamUrl(config, streamId), config.HttpUserAgent, mappingId, snapshot.Generation);
+                });
+            }
+            if (mapping.Channel == null && IsLiveTvDiagnosticsEnabled())
+                Logger.Info("[livetv-diag] playback mapping rejected");
+            return mapping;
+        }
 
-            return int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out streamId);
+        private MediaSourceInfo CreateMappedSource((Client.Models.LiveStreamInfo Channel, string Path, string UserAgent, string Id, long Generation) mapping)
+        {
+            var stats = mapping.Channel.StreamStats;
+            var source = CreateMediaSourceInfo(mapping.Channel.StreamId, mapping.Path, HasUsableStreamStats(stats) ? stats : null, mapping.UserAgent);
+            source.Id = "xtream_live_" + mapping.Id;
+            return source;
         }
 
         internal static string BuildStreamUrl(PluginConfiguration config, int streamId)
