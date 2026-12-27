@@ -26,6 +26,28 @@ Changes to channel identity must preserve a stable mapping between Emby's tuner
 channel ID and the upstream stream ID so guide and playback requests resolve the
 same channel.
 
+Normal M3U exports, tuner channel scans, and native tune requests share an
+on-demand lineup check: a non-empty snapshot is reused for 30 seconds; a valid
+empty snapshot is reused for 5 seconds. A failed check is not an empty lineup:
+it is surfaced and regular callers share a separate 5-second retry window.
+No background polling, guide refresh, or probe action is needed to check the
+lineup. These bounds apply to plugin requests, not to when Emby or an external
+M3U client next requests them.
+If the plugin observes an invalidation before it can publish an M3U export or
+tuner scan, that request fails rather than returning stale channels or pretending
+the lineup is empty. The next normal request uses the current lineup.
+
+Xtream stream IDs are not stable identities across row replacement. The native
+tuner versions its channel and media-source IDs with the observable record and
+the source account. Legacy numeric mappings and changed mappings fail closed;
+Emby needs to discover the new channel ID through its regular channel scan.
+This can require reselecting saved channels or recording rules that reference
+the old ID. The plugin does not redirect an old ID using the name, number or
+EPG ID. A provider reusing an ID with identical metadata is not distinguishable
+from an unchanged row; previously downloaded M3U URLs also remain under the
+provider's control. Validate native playback and recording separately from the
+export path before release.
+
 When m3u-editor supplies `stream_stats`, pass the available media metadata to
 Emby and bypass redundant probing only for covered streams. Streams without
 complete metadata must retain Emby's normal probe path.

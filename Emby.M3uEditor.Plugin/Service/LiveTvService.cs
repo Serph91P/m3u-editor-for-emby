@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -30,13 +31,19 @@ namespace Emby.M3uEditor.Plugin.Service
         private readonly Func<int, HttpClient> _httpClientFactory;
         private readonly Func<PluginConfiguration> _configurationProvider;
         private readonly Action _saveConfiguration;
+        private readonly Func<DateTime> _utcNow;
         private readonly SemaphoreSlim _m3uLock = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _lineupLock = new SemaphoreSlim(1, 1);
         private readonly SemaphoreSlim _epgLock = new SemaphoreSlim(1, 1);
         private readonly SemaphoreSlim _xmltvLock = new SemaphoreSlim(1, 1);
         private readonly SemaphoreSlim _primaryLock = new SemaphoreSlim(1, 1);
         private PrimaryGuideScope _primaryScope;
         private readonly object _perChannelEpgLock = new object();
         private long _cacheGeneration;
+        private List<LiveStreamInfo> _lineup;
+        private DateTime _lineupValidUntil;
+        private ExceptionDispatchInfo _lineupFailure;
+        private DateTime _lineupRetryAfter;
         private string _effectiveConfigurationKey;
 
         private Dictionary<int, (List<EpgProgram> Programs, DateTime CacheTime)> _perChannelEpgCache
@@ -80,12 +87,14 @@ namespace Emby.M3uEditor.Plugin.Service
             ILogger logger,
             Func<int, HttpClient> httpClientFactory,
             Func<PluginConfiguration> configurationProvider,
-            Action saveConfiguration)
+            Action saveConfiguration,
+            Func<DateTime> utcNow = null)
         {
             _logger = logger;
             _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
             _configurationProvider = configurationProvider ?? throw new ArgumentNullException(nameof(configurationProvider));
             _saveConfiguration = saveConfiguration ?? throw new ArgumentNullException(nameof(saveConfiguration));
+            _utcNow = utcNow ?? (() => DateTime.UtcNow);
         }
 
         private PluginConfiguration GetConfiguration()
@@ -128,13 +137,20 @@ namespace Emby.M3uEditor.Plugin.Service
 
         internal void RefreshConfiguration() { GetConfiguration(); }
         internal long CacheGeneration { get { lock (_perChannelEpgLock) return _cacheGeneration; } }
-        internal void PublishIfCurrent(long generation, CancellationToken cancellationToken, Action publish)
+        internal bool PublishIfCurrent(long generation, CancellationToken cancellationToken, Action publish)
         {
             lock (_perChannelEpgLock)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (generation == _cacheGeneration) publish();
+                if (generation != _cacheGeneration) return false;
+                publish();
+                return true;
             }
+        }
+
+        internal static void RequireCurrentLineup(bool isCurrent)
+        {
+            if (!isCurrent) throw new InvalidOperationException("The Live TV lineup changed during this request. Retry the request.");
         }
 
         /// <summary>Exposed for unit testing only: indicates whether the last XMLTV fetch failed.</summary>
@@ -166,31 +182,32 @@ namespace Emby.M3uEditor.Plugin.Service
             await _m3uLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var config = GetConfiguration();
-                if (_cachedM3U != null && DateTime.UtcNow - _m3uCacheTime < TimeSpan.FromMinutes(config.M3UCacheMinutes))
+                var snapshot = await GetChannelSnapshotAsync(cancellationToken, useFreshSnapshot: true).ConfigureAwait(false);
+                var config = snapshot.Configuration;
+                lock (_perChannelEpgLock)
                 {
-                    _logger.Debug("Returning cached M3U playlist");
-                    return _cachedM3U;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    RequireCurrentLineup(snapshot.Generation == _cacheGeneration);
+                    if (_cachedM3U != null
+                        && _utcNow() - _m3uCacheTime < TimeSpan.FromMinutes(config.M3UCacheMinutes))
+                        return _cachedM3U;
                 }
 
                 _logger.Info("Generating M3U playlist");
-                var channelsTask = GetChannelSnapshotAsync(cancellationToken);
-                var categoriesTask = GetLiveCategoriesAsync(cancellationToken);
                 Dictionary<int, string> categoryMap;
                 try
                 {
-                    await Task.WhenAll(channelsTask, categoriesTask).ConfigureAwait(false);
-                    categoryMap = categoriesTask.Result.ToDictionary(c => c.CategoryId, c => c.CategoryName);
+                    var categories = await GetLiveCategoriesAsync(cancellationToken).ConfigureAwait(false);
+                    categoryMap = categories.ToDictionary(c => c.CategoryId, c => c.CategoryName);
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException))
                 {
-                    _logger.Warn("Failed to fetch live categories for M3U group-title; categories will be omitted: {0}", ex.Message);
-                    await channelsTask.ConfigureAwait(false);
+                    _logger.Warn("Failed to fetch live categories for M3U group-title; categories will be omitted ({0})", ex.GetType().Name);
                     categoryMap = new Dictionary<int, string>();
                 }
 
-                var channels = channelsTask.Result.Channels;
-                config = GetConfiguration();
+                var channels = snapshot.Channels;
+                GetConfiguration();
                 if (IsLiveTvDiagnosticsEnabled())
                 {
                     _logger.Info("[livetv-diag] m3u-build channels={0} categories={1}",
@@ -201,14 +218,11 @@ namespace Emby.M3uEditor.Plugin.Service
                 lock (_perChannelEpgLock)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (channelsTask.Result.Generation == _cacheGeneration)
-                    {
-                        _cachedM3U = m3u;
-                        _m3uCacheTime = DateTime.UtcNow;
-                    }
+                    RequireCurrentLineup(snapshot.Generation == _cacheGeneration);
+                    _cachedM3U = m3u;
+                    _m3uCacheTime = _utcNow();
+                    return m3u;
                 }
-
-                return m3u;
             }
             finally
             {
@@ -297,6 +311,8 @@ namespace Emby.M3uEditor.Plugin.Service
             {
                 _cacheGeneration++;
                 _cachedM3U = null;
+                _lineup = null;
+                _lineupFailure = null;
                 _primaryScope = null;
                 _cachedEpgXml = null;
                 _m3uCacheTime = DateTime.MinValue;
@@ -320,11 +336,56 @@ namespace Emby.M3uEditor.Plugin.Service
             return (await GetChannelSnapshotAsync(cancellationToken).ConfigureAwait(false)).Channels;
         }
 
-        internal async Task<(List<LiveStreamInfo> Channels, long Generation)> GetChannelSnapshotAsync(CancellationToken cancellationToken)
+        internal async Task<(List<LiveStreamInfo> Channels, long Generation, PluginConfiguration Configuration)> GetChannelSnapshotAsync(
+            CancellationToken cancellationToken, bool useFreshSnapshot = false)
         {
-            var config = GetConfiguration();
-            long generation;
-            lock (_perChannelEpgLock) generation = _cacheGeneration;
+            await _lineupLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                PluginConfiguration config;
+                long generation;
+                lock (Plugin.ConfigurationTransactionGate)
+                {
+                    config = GetConfiguration();
+                    lock (_perChannelEpgLock)
+                    {
+                        generation = _cacheGeneration;
+                        if (useFreshSnapshot)
+                        {
+                            var now = _utcNow();
+                            if (_lineupFailure != null && now < _lineupRetryAfter) _lineupFailure.Throw();
+                            if (_lineup != null && now < _lineupValidUntil) return (_lineup, generation, config);
+                        }
+                    }
+                }
+
+                try
+                {
+                    return await FetchChannelSnapshotAsync(config, generation, useFreshSnapshot, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is HttpRequestException || ex is STJ.JsonException || ex is System.IO.IOException
+                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    var diagnostics = IsLiveTvDiagnosticsEnabled();
+                    PublishIfCurrent(generation, cancellationToken, () =>
+                    {
+                        _lineup = null;
+                        _lineupFailure = ExceptionDispatchInfo.Capture(ex);
+                        _lineupRetryAfter = _utcNow().AddSeconds(5);
+                        if (diagnostics) _logger.Info("[livetv-diag] lineup check failed");
+                    });
+                    throw;
+                }
+            }
+            finally
+            {
+                _lineupLock.Release();
+            }
+        }
+
+        private async Task<(List<LiveStreamInfo> Channels, long Generation, PluginConfiguration Configuration)> FetchChannelSnapshotAsync(
+            PluginConfiguration config, long generation, bool cacheSnapshot, CancellationToken cancellationToken)
+        {
             var diagnostics = IsLiveTvDiagnosticsEnabled();
             if (diagnostics)
             {
@@ -334,15 +395,17 @@ namespace Emby.M3uEditor.Plugin.Service
                     config.EnableChannelNameCleaning);
             }
 
-            List<LiveStreamInfo> allChannels;
-
-            allChannels = await FetchAllChannelsAsync(cancellationToken).ConfigureAwait(false);
+            var allChannels = await FetchAllChannelsAsync(config, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (diagnostics)
             {
                 _logger.Info("[livetv-diag] all-channel-fetch rawChannels={0}", allChannels.Count);
             }
 
+            // A duplicate stream ID is ambiguous even if filtering would leave only one of its rows.
+            if (allChannels.Any(channel => channel == null)) throw new STJ.JsonException("Invalid live lineup entry.");
+            allChannels = allChannels.GroupBy(channel => channel.StreamId)
+                .Where(group => group.Key > 0 && group.Count() == 1).Select(group => group.First()).ToList();
             if (config.SelectedLiveCategoryIds != null && config.SelectedLiveCategoryIds.Length > 0)
             {
                 var beforeCategoryFilter = allChannels.Count;
@@ -364,7 +427,7 @@ namespace Emby.M3uEditor.Plugin.Service
             {
                 _logger.Info("[livetv-diag] adult-filter before={0} after={1} removed={2}",
                     beforeAdultFilter, allChannels.Count, beforeAdultFilter - allChannels.Count);
-                LogLiveTvChannelDiagnostics(allChannels, config, "filtered");
+                LogLiveTvChannelDiagnostics(allChannels, "filtered");
             }
 
             // Channel hash: detect changes and invalidate dependent caches.
@@ -374,20 +437,19 @@ namespace Emby.M3uEditor.Plugin.Service
             // provider remain invisible until each layer's TTL expires independently.
             var newHash = StrmSyncService.ComputeChannelListHash(allChannels);
             lock (Plugin.ConfigurationTransactionGate)
+            {
+                var currentConfig = GetConfiguration();
                 lock (_perChannelEpgLock)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (generation != _cacheGeneration) return (allChannels, generation);
-                    if (newHash != config.LastChannelListHash)
+                    if (generation != _cacheGeneration) return (allChannels, generation, config);
+                    if (newHash != currentConfig.LastChannelListHash)
                     {
-                        _logger.Info("Channel list changed (hash {0} → {1}), invalidating dependent caches",
-                            string.IsNullOrEmpty(config.LastChannelListHash) ? "(none)" : config.LastChannelListHash.Substring(0, 8),
-                            newHash.Substring(0, 8));
+                        _lineup = null;
+                        _logger.Info("Channel list changed; invalidating dependent caches");
                         if (diagnostics)
                         {
-                            _logger.Info("[livetv-diag] channel-hash changed old={0} new={1} channels={2} m3uCached={3} epgXmlCached={4} xmltvCached={5} perChannelEpgEntries={6}",
-                                string.IsNullOrEmpty(config.LastChannelListHash) ? "(none)" : config.LastChannelListHash.Substring(0, 8),
-                                newHash.Substring(0, 8),
+                            _logger.Info("[livetv-diag] channel-hash changed channels={0} m3uCached={1} epgXmlCached={2} xmltvCached={3} perChannelEpgEntries={4}",
                                 allChannels.Count,
                                 _cachedM3U != null,
                                 _cachedEpgXml != null,
@@ -397,8 +459,7 @@ namespace Emby.M3uEditor.Plugin.Service
                         _cacheGeneration++;
                         generation = _cacheGeneration;
                         _primaryScope = null;
-                        config.LastChannelListHash = newHash;
-                        _saveConfiguration();
+                        currentConfig.LastChannelListHash = newHash;
 
                         // Wipe M3U, EPG XML, and bulk XMLTV caches so the next request rebuilds
                         // them against the fresh channel list. Note: we do NOT take _m3uLock /
@@ -421,24 +482,30 @@ namespace Emby.M3uEditor.Plugin.Service
                         // Drop the tuner channel cache so Emby's next channel scan picks up
                         // the fresh channel set immediately rather than after its cache TTL.
                         M3uEditorTunerHost.Instance?.OnChannelListChanged();
+                        _saveConfiguration();
                     }
                     else
                     {
-                        _logger.Debug("Channel list unchanged (hash {0})", newHash.Substring(0, 8));
+                        _logger.Debug("Channel list unchanged");
                         if (diagnostics)
                         {
-                            _logger.Info("[livetv-diag] channel-hash unchanged hash={0} m3uCached={1} epgXmlCached={2} xmltvCached={3} perChannelEpgEntries={4}",
-                                newHash.Substring(0, 8),
+                            _logger.Info("[livetv-diag] channel-hash unchanged m3uCached={0} epgXmlCached={1} xmltvCached={2} perChannelEpgEntries={3}",
                                 _cachedM3U != null,
                                 _cachedEpgXml != null,
                                 _xmltvCache != null,
                                 PerChannelEpgCacheCount);
                         }
                     }
-
+                    _lineupFailure = null;
+                    if (cacheSnapshot || _lineup != null)
+                    {
+                        _lineup = allChannels;
+                        _lineupValidUntil = _utcNow().AddSeconds(allChannels.Count == 0 ? 5 : 30);
+                    }
                 }
-            _logger.Info("Fetched {0} Live TV channels", allChannels.Count);
-            return (allChannels, generation);
+            }
+            _logger.Debug("Checked {0} Live TV channels", allChannels.Count);
+            return (allChannels, generation, config);
         }
 
         /// <summary>
@@ -473,9 +540,8 @@ namespace Emby.M3uEditor.Plugin.Service
                 .ToList();
         }
 
-        private async Task<List<LiveStreamInfo>> FetchAllChannelsAsync(CancellationToken cancellationToken)
+        private async Task<List<LiveStreamInfo>> FetchAllChannelsAsync(PluginConfiguration config, CancellationToken cancellationToken)
         {
-            var config = GetConfiguration();
             var url = string.Format(
                 CultureInfo.InvariantCulture,
                 "{0}/player_api.php?username={1}&password={2}&action=get_live_streams",
@@ -485,7 +551,7 @@ namespace Emby.M3uEditor.Plugin.Service
             {
                 var json = await GetStringAsync(httpClient, url, cancellationToken).ConfigureAwait(false);
                 var channels = STJ.JsonSerializer.Deserialize<List<LiveStreamInfo>>(json, JsonOptions)
-                    ?? new List<LiveStreamInfo>();
+                    ?? throw new STJ.JsonException("A live lineup must be a JSON array.");
                 if (IsLiveTvDiagnosticsEnabled())
                 {
                     _logger.Info("[livetv-diag] fetch-all-channels responseBytes={0} channels={1}",
@@ -754,12 +820,7 @@ namespace Emby.M3uEditor.Plugin.Service
                             .ToList();
                         if (IsLiveTvDiagnosticsEnabled())
                         {
-                            _logger.Info("[livetv-diag] epg-data stream={0} rawPrograms={1} windowPrograms={2} epgId='{3}' name='{4}'",
-                                channel.StreamId,
-                                programs.Count,
-                                filtered.Count,
-                                channelId,
-                                channel.Name ?? string.Empty);
+                            _logger.Info("[livetv-diag] epg-data programs={0} windowPrograms={1}", programs.Count, filtered.Count);
                         }
                         return filtered;
                     }
@@ -908,8 +969,7 @@ namespace Emby.M3uEditor.Plugin.Service
                 {
                     if (diagnostics)
                     {
-                        _logger.Info("[livetv-diag] xmltv-cache-miss stream={0} epgId='{1}' xmltvCacheChannels={2}",
-                            streamId, epgChannelId, _xmltvCache != null ? _xmltvCache.Count : 0);
+                        _logger.Info("[livetv-diag] xmltv-cache-miss xmltvCacheChannels={0}", _xmltvCache != null ? _xmltvCache.Count : 0);
                     }
                     return null;
                 }
@@ -1170,7 +1230,6 @@ namespace Emby.M3uEditor.Plugin.Service
 
         private void LogLiveTvChannelDiagnostics(
             List<LiveStreamInfo> channels,
-            PluginConfiguration config,
             string phase)
         {
             var total = channels?.Count ?? 0;
@@ -1190,32 +1249,6 @@ namespace Emby.M3uEditor.Plugin.Service
                 withCategory,
                 withStats,
                 adult);
-
-            if (channels == null || channels.Count == 0)
-            {
-                return;
-            }
-
-            foreach (var channel in channels.OrderBy(c => c.ChannelNumberSortKey).ThenBy(c => c.StreamId).Take(20))
-            {
-                var cleanName = ChannelNameCleaner.CleanChannelName(
-                    channel.Name,
-                    config.ChannelRemoveTerms,
-                    config.EnableChannelNameCleaning);
-                var sanitizedIcon = Util.UrlValidator.SanitizeHttpUrl(channel.StreamIcon);
-
-                _logger.Info("[livetv-diag] channel-sample phase={0} stream={1} num={2} name='{3}' cleanName='{4}' epgId='{5}' categoryId={6} icon={7} validIcon={8} stats={9}",
-                    phase,
-                    channel.StreamId,
-                    channel.DisplayChannelNumber,
-                    channel.Name ?? string.Empty,
-                    cleanName ?? string.Empty,
-                    channel.EpgChannelId ?? string.Empty,
-                    channel.CategoryId.HasValue ? channel.CategoryId.Value.ToString(CultureInfo.InvariantCulture) : string.Empty,
-                    !string.IsNullOrEmpty(channel.StreamIcon),
-                    sanitizedIcon != null,
-                    channel.StreamStats != null);
-            }
         }
 
         private static string FormatXmltvTime(long unixTimestamp)
@@ -1281,6 +1314,7 @@ namespace Emby.M3uEditor.Plugin.Service
                 if (disposing)
                 {
                     _m3uLock.Dispose();
+                    _lineupLock.Dispose();
                     _epgLock.Dispose();
                     _xmltvLock.Dispose();
                     _primaryLock.Dispose();

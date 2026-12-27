@@ -265,7 +265,7 @@ namespace Emby.M3uEditor.Plugin.Api
         public int SeriesCount { get; set; }
         public int SeasonCount { get; set; }
         public int EpisodeCount { get; set; }
-        public int LiveTvChannels { get; set; }
+        public int? LiveTvChannels { get; set; }
     }
 
     public class M3uEditorApi : BaseApiService
@@ -704,7 +704,7 @@ namespace Emby.M3uEditor.Plugin.Api
                     SeriesCount = managed.SeriesCount,
                     SeasonCount = managed.SeasonCount,
                     EpisodeCount = managed.EpisodeCount,
-                    LiveTvChannels = M3uEditorTunerHost.Instance?.CachedChannelCount ?? 0,
+                    LiveTvChannels = M3uEditorTunerHost.Instance?.LoadedChannelCount,
                 }
             };
         }

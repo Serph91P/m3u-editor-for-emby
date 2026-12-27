@@ -3,6 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,7 +13,7 @@ namespace Emby.RuntimeCompatibility
 {
     internal sealed partial class RegistryLifecycleTests
     {
-        private (MethodInfo Method, object Tuner) ConfigureTuner(ServerAssemblyLoadContext context, Assembly plugin)
+        private (MethodInfo Method, object Tuner, Dictionary<string, string> ChannelIds) ConfigureTuner(ServerAssemblyLoadContext context, Assembly plugin)
         {
             var controller = context.LoadFromAssemblyPath(Path.Combine(context.RuntimeDirectory, "MediaBrowser.Controller.dll"));
             var model = context.LoadFromAssemblyPath(Path.Combine(context.RuntimeDirectory, "MediaBrowser.Model.dll"));
@@ -21,42 +23,64 @@ namespace Emby.RuntimeCompatibility
             NativePlaybackFixture.Set(tuner, "TunerCount", 3);
             var method = baseHost.GetMethods().Single(m => m.Name == "GetChannelStream" && m.GetParameters().Length == 6);
 
-            // Only channel discovery is prefilled; admission and the plugin's deferred open are real.
-            var channelType = controller.GetType("MediaBrowser.Controller.LiveTv.ChannelInfo", true);
+            var logger = DispatchProxy.Create(model.GetType("MediaBrowser.Model.Logging.ILogger", true), typeof(OfflineLogger));
+            NativePlaybackFixture.Set(_host, "Logger", logger);
+            var pluginType = plugin.GetType("Emby.M3uEditor.Plugin.Plugin", true);
+            var instance = pluginType.GetProperty("Instance").GetValue(null);
+            var config = pluginType.GetProperty("Configuration").GetValue(instance);
+            // No server connection or reported upstream limit; the real admission uses TunerCount=3.
+            NativePlaybackFixture.Set(config, "BaseUrl", "");
+            NativePlaybackFixture.Set(config, "Username", "synthetic");
+            NativePlaybackFixture.Set(config, "Password", "synthetic");
+            var serviceType = plugin.GetType("Emby.M3uEditor.Plugin.Service.LiveTvService", true);
+            var configProvider = typeof(RegistryLifecycleTests).GetMethod(nameof(ConstantConfiguration), BindingFlags.Static | BindingFlags.NonPublic)
+                .MakeGenericMethod(config.GetType()).Invoke(null, new[] { config });
+            var service = serviceType.GetConstructors(Instance).Single(c => c.GetParameters().Length == 5)
+                .Invoke(new object[] { logger, (Func<int, HttpClient>)(_ => new HttpClient(new CapacityLineupHandler())
+                    { BaseAddress = new Uri("https://synthetic.example.test") }), configProvider, (Action)(() => { }), null });
+            var serviceField = pluginType.GetField("_liveTvService", Instance);
+            (serviceField.GetValue(instance) as IDisposable)?.Dispose();
+            serviceField.SetValue(instance, service);
+            var scan = (Task)_host.GetType().GetMethod("GetChannelsInternal", Instance)
+                .Invoke(_host, new[] { tuner, (object)CancellationToken.None });
+            scan.GetAwaiter().GetResult();
+            var channels = NativePlaybackFixture.Get(scan, "Result");
+            var ids = ((IEnumerable)channels).Cast<object>().ToDictionary(
+                c => (string)NativePlaybackFixture.Get(c, "Number"), c => (string)NativePlaybackFixture.Get(c, "Id"));
+
+            // Feed the real discovery result into BaseTunerHost's normal cached lookup.
             var cacheField = baseHost.GetField("_channelCache", Instance);
             var cache = Activator.CreateInstance(cacheField.FieldType);
             var entry = Activator.CreateInstance(cacheField.FieldType.GetGenericArguments()[1], true);
-            var channels = Activator.CreateInstance(typeof(List<>).MakeGenericType(channelType));
-            foreach (var id in new[] { "44", "45", "46", "47" })
-            {
-                var channel = Activator.CreateInstance(channelType);
-                NativePlaybackFixture.Set(channel, "Id", id);
-                NativePlaybackFixture.Set(channel, "Number", id);
-                channels.GetType().GetMethod("Add").Invoke(channels, new[] { channel });
-            }
+
             entry.GetType().GetField("Channels").SetValue(entry, channels);
             cache.GetType().GetMethod("TryAdd").Invoke(cache, new object[] { "synthetic-tuner", entry });
             cacheField.SetValue(_host, cache);
-            var stats = _host.GetType().GetField("_streamStats", Instance);
-            stats.SetValue(_host, Activator.CreateInstance(stats.FieldType));
-            NativePlaybackFixture.Set(_host, "Logger", DispatchProxy.Create(model.GetType("MediaBrowser.Model.Logging.ILogger", true), typeof(OfflineLogger)));
-            var config = plugin.GetType("Emby.M3uEditor.Plugin.Plugin", true).GetProperty("Instance").GetValue(null);
-            config = config.GetType().GetProperty("Configuration").GetValue(config);
-            NativePlaybackFixture.Set(config, "BaseUrl", "https://synthetic.example.test");
-            NativePlaybackFixture.Set(config, "Username", "synthetic");
-            NativePlaybackFixture.Set(config, "Password", "synthetic");
-            return (method, tuner);
+            return (method, tuner, ids);
+        }
+
+        private static Func<T> ConstantConfiguration<T>(T configuration) => () => configuration;
+
+        private sealed class CapacityLineupHandler : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                var body = request.RequestUri.Query.Contains("get_live_streams")
+                    ? "[" + string.Join(",", Enumerable.Range(44, 4).Select(id => $"{{\"num\":{id},\"stream_id\":{id}}}")) + "]"
+                    : "[]";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+            }
         }
 
         private void AssertNativeCapacity(ServerAssemblyLoadContext context, Assembly plugin, bool full)
         {
-            var (method, tuner) = ConfigureTuner(context, plugin);
+            var (method, tuner, ids) = ConfigureTuner(context, plugin);
             var streams = Activator.CreateInstance(method.GetParameters()[4].ParameterType);
             var registered = (IDictionary)_managerType.GetField("_openStreams", Instance).GetValue(_manager);
             foreach (var value in registered.Values) streams.GetType().GetMethod("Add").Invoke(streams, new[] { value });
             try
             {
-                var task = (Task)method.Invoke(_host, new object[] { tuner, null, "44", null, streams, CancellationToken.None });
+                var task = (Task)method.Invoke(_host, new object[] { tuner, null, ids["44"], null, streams, CancellationToken.None });
                 task.GetAwaiter().GetResult();
                 Require(!full, "Native tuner admitted a fourth stream at limit three");
                 var opened = NativePlaybackFixture.Get(task, "Result");
@@ -73,17 +97,18 @@ namespace Emby.RuntimeCompatibility
         // EmbyTV calls tuner hosts through ITunerHost, where the plugin counts distinct channels.
         private void ChannelAdmission(ServerAssemblyLoadContext context, Assembly plugin)
         {
-            var (native, tuner) = ConfigureTuner(context, plugin);
-            var config = plugin.GetType("Emby.M3uEditor.Plugin.Plugin", true).GetProperty("Instance").GetValue(null);
-            config = config.GetType().GetProperty("Configuration").GetValue(config);
-            // Without a server address there is no reported limit, so TunerCount=3 applies offline.
-            NativePlaybackFixture.Set(config, "BaseUrl", "");
-            var method = native.DeclaringType.Assembly.GetType("MediaBrowser.Controller.LiveTv.ITunerHost", true)
-                .GetMethods().Single(m => m.Name == "GetChannelStream" && m.GetParameters().Length == 6);
+            var (native, tuner, ids) = ConfigureTuner(context, plugin);
+            var tunerInterface = native.DeclaringType.Assembly.GetType("MediaBrowser.Controller.LiveTv.ITunerHost", true);
+            var method = tunerInterface.GetMethods().Single(m => m.Name == "GetChannelStream" && m.GetParameters().Length == 6);
+            var discover = tunerInterface.GetMethod("GetChannelStreamMediaSources");
             var streams = (IList)Activator.CreateInstance(method.GetParameters()[4].ParameterType);
             void Open(string channel)
             {
-                var task = (Task)method.Invoke(_host, new object[] { tuner, null, channel, null, streams, CancellationToken.None });
+                var discovery = (Task)discover.Invoke(_host, new object[] { tuner, null, ids[channel], CancellationToken.None });
+                discovery.GetAwaiter().GetResult();
+                var source = ((IEnumerable)NativePlaybackFixture.Get(discovery, "Result")).Cast<object>().Single();
+                var sourceId = NativePlaybackFixture.Get(source, "Id");
+                var task = (Task)method.Invoke(_host, new[] { tuner, null, ids[channel], sourceId, streams, (object)CancellationToken.None });
                 task.GetAwaiter().GetResult();
                 var opened = NativePlaybackFixture.Get(task, "Result");
                 Require(opened != null, "Channel admission returned no stream");
@@ -114,7 +139,7 @@ namespace Emby.RuntimeCompatibility
 
         private void ConcurrentNativeOpens(ServerAssemblyLoadContext context, Assembly plugin)
         {
-            var (admit, tuner) = ConfigureTuner(context, plugin);
+            var (admit, tuner, ids) = ConfigureTuner(context, plugin);
             var controller = context.LoadFromAssemblyPath(Path.Combine(context.RuntimeDirectory, "MediaBrowser.Controller.dll"));
             var common = context.LoadFromAssemblyPath(Path.Combine(context.RuntimeDirectory, "MediaBrowser.Common.dll"));
             common.GetType("MediaBrowser.Common.Extensions.BaseExtensions", true).GetProperty("CryptographyProvider").SetValue(null,
@@ -124,7 +149,7 @@ namespace Emby.RuntimeCompatibility
             ((NativeFixtureProxy)provider).Handler = (method, args) =>
             {
                 Require(method.Name == "OpenMediaSource", "Unexpected tuner provider method");
-                var open = (Task)admit.Invoke(_host, new[] { tuner, null, "44", null, args[2], args[3] });
+                var open = (Task)admit.Invoke(_host, new[] { tuner, null, ids["44"], null, args[2], args[3] });
                 return GetType().GetMethod(nameof(RegisterTunerConsumer), Instance).MakeGenericMethod(method.ReturnType.GetGenericArguments()[0])
                     .Invoke(this, new[] { open, args[1] });
             };
