@@ -48,6 +48,15 @@ from an unchanged row; previously downloaded M3U URLs also remain under the
 provider's control. Validate native playback and recording separately from the
 export path before release.
 
+The current record fingerprint includes the display name, so it also rejects
+a saved reference after a display-only rename (see #201). Dropping the name
+from the fingerprint is not a safe fix: a reused stream ID can have the same
+second-resolution `added` value and the same guide ID, category, and number.
+An immutable upstream identity and a playback route that validates that identity
+are needed to distinguish these cases reliably. That would not by itself prove
+that legacy saved references are migratable or make Emby discover a new native
+item; verify those paths separately from a successful tuner scan.
+
 When m3u-editor supplies `stream_stats`, pass the available media metadata to
 Emby and bypass redundant probing only for covered streams. Streams without
 complete metadata must retain Emby's normal probe path.

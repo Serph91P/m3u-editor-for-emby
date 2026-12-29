@@ -12,6 +12,7 @@ using Emby.M3uEditor.Plugin.Service;
 using Emby.M3uEditor.Plugin.Tests.Fakes;
 using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.LiveTv;
@@ -882,6 +883,63 @@ namespace Emby.M3uEditor.Plugin.Tests
                     Assert.Null(host.LoadedChannelCount);
                 }
             }
+        }
+
+        [Theory]
+        [InlineData(false, 43, 123)]
+        [InlineData(true, 43, 123)]
+        [InlineData(false, 42, 124)]
+        [InlineData(true, 42, 124)]
+        public async Task Issue201_ObservableReplacementDoesNotOpenSavedChannel(bool coldStart, int streamId, int added)
+        {
+            const string controlJson = "{\"stream_id\":44,\"name\":\"Lab Two\",\"added\":124,\"num\":2}";
+            string Lineup(int id, int created) => "[" + JsonSerializer.Serialize(new
+            {
+                stream_id = id, added = created, name = "Lab One", epg_channel_id = "lab-one", num = 1,
+            }) + "," + controlJson + "]";
+            var config = new PluginConfiguration
+            {
+                BaseUrl = "https://editor.example.test", Username = "lab", Password = "***", LiveTvOutputFormat = "ts",
+            };
+            using var env = new PluginTestEnvironment(config, new LiveTvOptions());
+            var plugin = env.CreatePlugin();
+            var logger = DispatchProxy.Create<ILogger, TestLogger>();
+            using var handler = new TunerBarrierHandler { Lineup = Lineup(42, 123) };
+            var now = DateTime.UnixEpoch;
+            LiveTvService NewService() => new LiveTvService(logger, _ => new System.Net.Http.HttpClient(handler, false),
+                () => plugin.Configuration, () => { }, () => now);
+            ITunerHost NewTuner(LiveTvService service)
+            {
+                typeof(Plugin).GetField("_liveTvService", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(plugin, service);
+                var host = MakeBareHost();
+                typeof(BaseTunerHost).GetField("Logger", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(host, logger);
+                return host;
+            }
+
+            using var warmService = NewService();
+            var native = NewTuner(warmService);
+            var tuner = new TunerHostInfo { Id = "synthetic-tuner" };
+            var channels = await native.GetChannels(tuner, CancellationToken.None);
+            var saved = Assert.Single(channels, channel => channel.Name == "Lab One");
+            var control = Assert.Single(channels, channel => channel.Name == "Lab Two");
+            var savedSource = Assert.Single(await native.GetChannelStreamMediaSources(tuner, null, saved.Id, CancellationToken.None));
+            Assert.EndsWith("/42.ts", savedSource.Path);
+            handler.Lineup = Lineup(streamId, added);
+            now = now.AddSeconds(30);
+            using var coldService = coldStart ? NewService() : null;
+            if (coldStart) native = NewTuner(coldService);
+
+            // Consult the saved references before asking the tuner to enumerate the changed lineup.
+            Assert.Empty(await native.GetChannelStreamMediaSources(tuner, null, saved.Id, CancellationToken.None));
+            await Assert.ThrowsAsync<FileNotFoundException>(() => native.GetChannelStream(tuner, null, saved.Id,
+                savedSource.Id, new List<ILiveStream>(), CancellationToken.None));
+            Assert.EndsWith("/44.ts", Assert.Single(await native.GetChannelStreamMediaSources(tuner, null, control.Id, CancellationToken.None)).Path);
+
+            var current = Assert.Single(await native.GetChannels(tuner, CancellationToken.None), channel => channel.Name == "Lab One");
+            Assert.NotEqual(saved.Id, current.Id);
+            var source = Assert.Single(await native.GetChannelStreamMediaSources(tuner, null, current.Id, CancellationToken.None));
+            Assert.NotEqual(savedSource.Id, source.Id);
+            Assert.EndsWith($"/{streamId}.ts", source.Path);
         }
 
         [Fact]
