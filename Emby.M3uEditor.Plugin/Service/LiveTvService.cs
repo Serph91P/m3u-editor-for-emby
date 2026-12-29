@@ -45,6 +45,7 @@ namespace Emby.M3uEditor.Plugin.Service
         private ExceptionDispatchInfo _lineupFailure;
         private DateTime _lineupRetryAfter;
         private string _effectiveConfigurationKey;
+        private bool _lineupStateNeedsSave;
 
         private Dictionary<int, (List<EpgProgram> Programs, DateTime CacheTime)> _perChannelEpgCache
             = new Dictionary<int, (List<EpgProgram>, DateTime)>();
@@ -443,7 +444,8 @@ namespace Emby.M3uEditor.Plugin.Service
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (generation != _cacheGeneration) return (allChannels, generation, config);
-                    if (newHash != currentConfig.LastChannelListHash)
+                    var referenceState = LiveTvChannelReferences.AssignVersions(currentConfig, allChannels);
+                    if (newHash != currentConfig.LastChannelListHash || referenceState != currentConfig.LiveTvChannelReferencesJson)
                     {
                         _lineup = null;
                         _logger.Info("Channel list changed; invalidating dependent caches");
@@ -459,7 +461,6 @@ namespace Emby.M3uEditor.Plugin.Service
                         _cacheGeneration++;
                         generation = _cacheGeneration;
                         _primaryScope = null;
-                        currentConfig.LastChannelListHash = newHash;
 
                         // Wipe M3U, EPG XML, and bulk XMLTV caches so the next request rebuilds
                         // them against the fresh channel list. Note: we do NOT take _m3uLock /
@@ -482,7 +483,9 @@ namespace Emby.M3uEditor.Plugin.Service
                         // Drop the tuner channel cache so Emby's next channel scan picks up
                         // the fresh channel set immediately rather than after its cache TTL.
                         M3uEditorTunerHost.Instance?.OnChannelListChanged();
-                        _saveConfiguration();
+                        currentConfig.LastChannelListHash = newHash;
+                        currentConfig.LiveTvChannelReferencesJson = referenceState;
+                        _lineupStateNeedsSave = true;
                     }
                     else
                     {
@@ -495,6 +498,12 @@ namespace Emby.M3uEditor.Plugin.Service
                                 _xmltvCache != null,
                                 PerChannelEpgCacheCount);
                         }
+                    }
+                    // Retry a failed save on the next read without reviving retired IDs in memory.
+                    if (_lineupStateNeedsSave)
+                    {
+                        _saveConfiguration();
+                        _lineupStateNeedsSave = false;
                     }
                     _lineupFailure = null;
                     if (cacheSnapshot || _lineup != null)

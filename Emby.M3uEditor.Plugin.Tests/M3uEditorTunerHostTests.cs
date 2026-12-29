@@ -22,7 +22,7 @@ using Xunit;
 namespace Emby.M3uEditor.Plugin.Tests
 {
     [Collection(PluginSingletonCollection.Name)]
-    public class M3uEditorTunerHostTests
+    public partial class M3uEditorTunerHostTests
     {
         [Fact]
         public async System.Threading.Tasks.Task OpenedStreams_IsolateLifecycleIdentityWithoutChangingDiscoveryOrSource()
@@ -1064,6 +1064,7 @@ namespace Emby.M3uEditor.Plugin.Tests
 
         private sealed class TunerBarrierHandler : System.Net.Http.HttpMessageHandler
         {
+            public bool LineupFails;
             public string BarrierAction;
             public string Lineup = "[{\"stream_id\":42,\"name\":\"Alpha Beta Synthetic\",\"category_id\":1}]";
             public readonly System.Threading.Tasks.TaskCompletionSource<bool> Entered = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1071,6 +1072,8 @@ namespace Emby.M3uEditor.Plugin.Tests
             protected override async System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken token)
             {
                 var query = request.RequestUri.Query;
+                if (LineupFails && query.Contains("get_live_streams"))
+                    return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
                 var body = query.Contains("get_live_streams") ? Lineup : "[]";
                 if (BarrierAction != null && query.Contains(BarrierAction))
                 { BarrierAction = null; Entered.TrySetResult(true); await Release.Task.WaitAsync(token); }

@@ -82,7 +82,13 @@ namespace Emby.M3uEditor.Plugin
             lock (ConfigurationTransactionGate)
             {
                 if (configuration is PluginConfiguration requested)
+                {
                     ManagedSetupService.ValidateConfigurationChange(Configuration, requested, DataFolderPath);
+                    // The dashboard sends a whole settings snapshot. A stale copy must not
+                    // replace server-owned lineage and re-authorize retired Live TV references.
+                    requested.LiveTvChannelReferencesJson = Configuration.LiveTvChannelReferencesJson;
+                    requested.LastChannelListHash = Configuration.LastChannelListHash;
+                }
                 base.UpdateConfiguration(configuration);
                 _liveTvService?.RefreshConfiguration();
 

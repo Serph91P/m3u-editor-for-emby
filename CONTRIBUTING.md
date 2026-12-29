@@ -22,40 +22,42 @@ and managed-action state in the service responsible for it.
 ### Direct Live TV Path
 
 The tuner consumes the configured Xtream-compatible m3u-editor output directly.
-Changes to channel identity must preserve a stable mapping between Emby's tuner
-channel ID and the upstream stream ID so guide and playback requests resolve the
-same channel.
+Guide and playback requests resolve the current versioned tuner channel ID,
+never just its numeric upstream stream ID.
 
 Normal M3U exports, tuner channel scans, and native tune requests share an
 on-demand lineup check: a non-empty snapshot is reused for 30 seconds; a valid
 empty snapshot is reused for 5 seconds. A failed check is not an empty lineup:
 it is surfaced and regular callers share a separate 5-second retry window.
-No background polling, guide refresh, or probe action is needed to check the
-lineup. These bounds apply to plugin requests, not to when Emby or an external
-M3U client next requests them.
 If the plugin observes an invalidation before it can publish an M3U export or
 tuner scan, that request fails rather than returning stale channels or pretending
 the lineup is empty. The next normal request uses the current lineup.
 
-Xtream stream IDs are not stable identities across row replacement. The native
-tuner versions its channel and media-source IDs with the observable record and
-the source account. Legacy numeric mappings and changed mappings fail closed;
-Emby needs to discover the new channel ID through its regular channel scan.
-This can require reselecting saved channels or recording rules that reference
-the old ID. The plugin does not redirect an old ID using the name, number or
-EPG ID. A provider reusing an ID with identical metadata is not distinguishable
-from an unchanged row; previously downloaded M3U URLs also remain under the
-provider's control. Validate native playback and recording separately from the
-export path before release.
+When direct Live TV is configured, a server entry point checks the lineup and
+Emby's stored tuner channel IDs at startup and once a minute while idle. If a
+successful, nonempty lineup has different IDs, it starts Emby's built-in guide
+task through its scheduler (with the normal DVR entitlement check). This is a
+native catalog refresh, not just a tuner scan; no manual guide refresh is
+needed. That task uses the normal server-wide guide and timer processing. The
+plugin scopes a known-good lineup to the task's own tuner callbacks and checks
+native catalog readback afterwards. An unchanged catalog does not trigger a
+task. A failed lineup read or entirely empty lineup does not trigger automatic
+removal. If the task finishes without the expected items, the next check backs
+off for five minutes. External M3U clients retain their own refresh schedule.
 
-The current record fingerprint includes the display name, so it also rejects
-a saved reference after a display-only rename (see #201). Dropping the name
-from the fingerprint is not a safe fix: a reused stream ID can have the same
-second-resolution `added` value and the same guide ID, category, and number.
-An immutable upstream identity and a playback route that validates that identity
-are needed to distinguish these cases reliably. That would not by itself prove
-that legacy saved references are migratable or make Emby discover a new native
-item; verify those paths separately from a successful tuner scan.
+Upstream stream IDs do not prove continuity. The plugin versions each observed
+native channel and its media sources and keeps unchanged v2 IDs across restarts.
+An observed rename, disappearance or replacement retires the old version even
+if the original row shape later returns. Numeric and unproven v1 references
+are rejected, so existing v1 channels are republished once with new IDs. Saved
+items and recording rules that reference retired IDs may have to be reselected;
+the plugin never rebinds them by number, name or EPG ID.
+
+This detects observable listing changes, not a content swap behind identical
+listing data. There is also no atomic guarantee between the last listing check
+(subject to the lineup cache) and the later numeric stream GET; previously
+exported M3U URLs remain under the provider's control. Verify native playback,
+guide completion and recording separately from tuner enumeration or export.
 
 When m3u-editor supplies `stream_stats`, pass the available media metadata to
 Emby and bypass redundant probing only for covered streams. Streams without
