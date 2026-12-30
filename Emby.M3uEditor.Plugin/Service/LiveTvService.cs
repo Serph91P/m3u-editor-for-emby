@@ -405,6 +405,7 @@ namespace Emby.M3uEditor.Plugin.Service
 
             // A duplicate stream ID is ambiguous even if filtering would leave only one of its rows.
             if (allChannels.Any(channel => channel == null)) throw new STJ.JsonException("Invalid live lineup entry.");
+            var providerLineupWasEmpty = allChannels.Count == 0;
             allChannels = allChannels.GroupBy(channel => channel.StreamId)
                 .Where(group => group.Key > 0 && group.Count() == 1).Select(group => group.First()).ToList();
             if (config.SelectedLiveCategoryIds != null && config.SelectedLiveCategoryIds.Length > 0)
@@ -444,7 +445,10 @@ namespace Emby.M3uEditor.Plugin.Service
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (generation != _cacheGeneration) return (allChannels, generation, config);
-                    var referenceState = LiveTvChannelReferences.AssignVersions(currentConfig, allChannels);
+                    // A raw empty response may be transient. Return no playable rows, but
+                    // don't retire saved references without a nonempty provider observation.
+                    var referenceState = providerLineupWasEmpty ? currentConfig.LiveTvChannelReferencesJson
+                        : LiveTvChannelReferences.AssignVersions(currentConfig, allChannels);
                     if (newHash != currentConfig.LastChannelListHash || referenceState != currentConfig.LiveTvChannelReferencesJson)
                     {
                         _lineup = null;

@@ -316,8 +316,23 @@ namespace Emby.M3uEditor.Plugin.Tests
                 await NextPoll();
                 Assert.Equal(2, guide.Runs);
                 var installed = catalog.Items;
+                var savedId = ((LiveTvChannel)Assert.Single(installed)).ExternalId;
+                var savedSource = Assert.Single(await native.GetChannelStreamMediaSources(tuner, null, savedId, token)).Id;
                 handler.Lineup = "[]";
                 await NextPoll();
+                Assert.Equal(2, guide.Runs);
+                Assert.Same(installed, catalog.Items);
+                Assert.Empty(await native.GetChannelStreamMediaSources(tuner, null, savedId, token));
+                await Assert.ThrowsAsync<FileNotFoundException>(() => native.GetChannelStream(tuner, null,
+                    savedId, savedSource, new List<ILiveStream>(), token));
+
+                guide.Publish = async () => Install((await native.GetChannels(tuner, token)).Where(c => c.Name != "Control"));
+                handler.Lineup = Lineup(43, "After");
+                await NextPoll();
+                Assert.Equal(savedId, ((LiveTvChannel)Assert.Single(catalog.Items)).ExternalId);
+                var recovered = Assert.Single(await native.GetChannelStreamMediaSources(tuner, null, savedId, token));
+                Assert.Equal(savedSource, recovered.Id);
+                Assert.EndsWith("/43.ts", recovered.Path);
                 Assert.Equal(2, guide.Runs);
                 Assert.Same(installed, catalog.Items);
             }
