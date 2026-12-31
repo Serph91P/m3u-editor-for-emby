@@ -58,6 +58,7 @@ namespace Emby.RuntimeCompatibility
                     context.LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, "System.IO.Pipelines.dll"));
                 var plugin = context.LoadFromAssemblyPath(pluginPath);
                 VerifyLiveTvEntryPoint(controller, plugin, runtimeName);
+                VerifyLiveTvCatalogEntryPoint(context, controller, plugin, runtimeDirectory, runtimeName);
                 var liveStreamType = plugin.GetType(PluginTypeName, true);
                 CopyReconnectTests.Run(plugin, controller, runtimeName);
                 var map = liveStreamType.GetInterfaceMap(liveStreamInterface);
@@ -104,6 +105,41 @@ namespace Emby.RuntimeCompatibility
             ((IDisposable)adapter).Dispose();
             if (events.Removes != expected) throw new InvalidOperationException(runtimeName + " lifecycle adapter did not unsubscribe exactly once");
             Console.WriteLine(runtimeName + ": Live TV lifecycle adapter " + (expected == 0 ? "safely inactive on legacy close-all API." : "consumer-close ABI and Run/Dispose passed."));
+        }
+
+        private static void VerifyLiveTvCatalogEntryPoint(ServerAssemblyLoadContext context, Assembly controller,
+            Assembly plugin, string runtimeDirectory, string runtimeName)
+        {
+            var entry = plugin.GetType("Emby.M3uEditor.Plugin.Service.LiveTvCatalogEntryPoint");
+            if (entry == null) return;
+            entry.GetInterfaceMap(controller.GetType("MediaBrowser.Controller.Plugins.IServerEntryPoint", true));
+            var ctor = entry.GetConstructors().Single();
+            var args = ctor.GetParameters().Select(p => DispatchProxy.Create(p.ParameterType, typeof(OfflineLogger))).ToArray();
+            using var instance = (IDisposable)ctor.Invoke(args);
+            // JIT the readback against the actual Emby assemblies (not a copy of the SDK contract).
+            var match = entry.GetMethod("CatalogMatches", BindingFlags.NonPublic | BindingFlags.Instance);
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(match.MethodHandle);
+            var manager = ctor.GetParameters()[0].ParameterType;
+            var model = manager.Assembly;
+            var worker = model.GetType("MediaBrowser.Model.Tasks.IScheduledTaskWorker", true);
+            var options = model.GetType("MediaBrowser.Model.Tasks.TaskOptions", true);
+            if (manager.GetMethod("Execute", new[] { worker, options })?.ReturnType != typeof(System.Threading.Tasks.Task))
+                throw new InvalidOperationException(runtimeName + " is missing the native guide scheduler contract");
+            var security = ctor.GetParameters()[2].ParameterType;
+            if (security.GetMethod("IsFeatureAllowed", new[] { typeof(string), typeof(System.Threading.CancellationToken) }) == null)
+                throw new InvalidOperationException(runtimeName + " is missing the DVR eligibility check");
+
+            var liveTv = Path.Combine(runtimeDirectory, "Emby.LiveTV.dll");
+            if (File.Exists(liveTv))
+            {
+                var nativeTask = context.LoadFromAssemblyPath(liveTv).GetType("Emby.LiveTV.RefreshChannelsScheduledTask", true);
+                var scheduledTask = model.GetType("MediaBrowser.Model.Tasks.IScheduledTask", true);
+                var task = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(nativeTask);
+                var key = scheduledTask.GetProperty("Key").GetValue(task);
+                var expectedKey = entry.GetField("GuideTaskKey", BindingFlags.NonPublic | BindingFlags.Static).GetRawConstantValue();
+                if (!Equals(expectedKey, key)) throw new InvalidOperationException(runtimeName + " native guide task key changed");
+            }
+            Console.WriteLine(runtimeName + ": catalog entry point, readback and guide scheduler ABI verified.");
         }
 
         private static void VerifyPlaybackLifecycleContract(Assembly controller, string runtimeName)

@@ -39,6 +39,7 @@ namespace Emby.M3uEditor.Plugin.Client.Models
 
         [JsonPropertyName("stream_id")]
         public int StreamId { get; set; }
+        internal string ReferenceVersion { get; set; }
 
         [JsonPropertyName("stream_icon")]
         public string StreamIcon { get; set; } = string.Empty;

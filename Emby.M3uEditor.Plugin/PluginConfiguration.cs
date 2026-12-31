@@ -88,6 +88,7 @@ namespace Emby.M3uEditor.Plugin
 
         // Live TV state (persisted across restarts)
         public string LastChannelListHash { get; set; } = string.Empty;
+        public string LiveTvChannelReferencesJson { get; set; } = string.Empty;
     }
 
     public enum EpgSourceMode
