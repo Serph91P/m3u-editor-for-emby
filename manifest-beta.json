@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Serph91P/m3u-editor-for-emby/main/Emby.M3uEditor.Plugin/thumb.png",
     "versions": [
       {
+        "version": "1.8.3.0",
+        "changelog": "## [1.8.3-beta.1](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.8.2-beta.1...v1.8.3-beta.1) (2026-12-31)\n\n### Bug Fixes\n\n* **livetv:** reconcile the native Emby catalog on lineup drift ([778d950](https://github.com/Serph91P/m3u-editor-for-emby/commit/778d9502db45755beb2c2d4a401d7ba599d055c9))\n* **livetv:** retain saved references across empty provider responses ([8d7b169](https://github.com/Serph91P/m3u-editor-for-emby/commit/8d7b1690d896f138d74485b513aa6634707b4881))",
+        "targetAbi": "4.8.0.0",
+        "sourceUrl": "https://github.com/Serph91P/m3u-editor-for-emby/releases/download/v1.8.3-beta.1/Emby.M3uEditor.Plugin.dll",
+        "checksum": "6514128e320c32111e17067556a56256",
+        "timestamp": "2026-12-31T18:27:06Z"
+      },
+      {
         "version": "1.8.2.0",
         "changelog": "## [1.8.2-beta.1](https://github.com/Serph91P/m3u-editor-for-emby/compare/v1.8.1...v1.8.2-beta.1) (2026-12-27)\n\n### Bug Fixes\n\n* **livetv:** reconcile stale lineups on demand ([c02a71d](https://github.com/Serph91P/m3u-editor-for-emby/commit/c02a71de600a0a5faf82259e2089a64e03d04b5e)), references [#198](https://github.com/Serph91P/m3u-editor-for-emby/issues/198)\n* **livetv:** reject superseded lineup responses ([794a3e8](https://github.com/Serph91P/m3u-editor-for-emby/commit/794a3e88c815897729913781f4fc1df71f6b0747))",
         "targetAbi": "4.8.0.0",
